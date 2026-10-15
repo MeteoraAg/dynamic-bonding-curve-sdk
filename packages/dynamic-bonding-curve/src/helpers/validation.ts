@@ -975,6 +975,11 @@ function findMigratedPoolBaseFeeModeError(
         ) {
             return 'numberOfPeriod, sqrtPriceStepBps, schedulerExpirationDuration, and reductionFactor must all be greater than zero for a market cap scheduler base fee mode'
         }
+        if (
+            migratedPoolMarketCapFeeSchedulerParams.sqrtPriceStepBps > U16_MAX
+        ) {
+            return `sqrtPriceStepBps must be at most ${U16_MAX}`
+        }
 
         const schedulerMode =
             migratedPoolBaseFeeMode ===

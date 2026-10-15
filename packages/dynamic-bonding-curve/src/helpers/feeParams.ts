@@ -81,6 +81,12 @@ function computeSqrtPriceStepBps(
             'sqrtPriceStepBps rounds to zero for the given priceMultiple and numberOfPeriod'
         )
     }
+    // the program stores sqrt_price_step_bps as a u16
+    if (sqrtPriceStepBps > U16_MAX) {
+        throw new Error(
+            `sqrtPriceStepBps must be at most ${U16_MAX}, use more periods or a smaller priceMultiple`
+        )
+    }
     return sqrtPriceStepBps
 }
 
