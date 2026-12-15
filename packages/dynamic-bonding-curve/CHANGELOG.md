@@ -2,6 +2,33 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## [3.0.0] - 2026-12-15
+
+### Added
+
+- A client generated from the IDL with Codama, exported next to the services. For each instruction of the program it has a builder and a parser (`get<Name>Instruction`, `parse<Name>Instruction`), for each account a decoder and fetchers (`decode<Name>`, `fetch<Name>`, `fetchAll<Name>`), and for each event a decoder (`get<Name>EventDecoder`), with the program's errors as `DYNAMIC_BONDING_CURVE_ERROR__<NAME>`.
+- The constants `DEFAULT_ADDRESS`, `NATIVE_MINT` and `NATIVE_MINT_2022`, and the types `DbcRpc` and `ProgramAccount`. `getTransferFeeConfig` on `./math`.
+
+### Changed
+
+- The SDK is built on `@solana/kit`, which is a peer dependency. Every function that took or returned a type of `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token` or `bn.js` has a new signature, so this release is breaking for all callers.
+- `new DynamicBondingCurveClient(rpc)` takes a Kit RPC in place of a `Connection` and a commitment. Reads use the default commitment of the RPC. `getTokenType` and `getSwapQuoteTransferFees` take the RPC and no commitment.
+- The builders return `{ instructions }`, the Kit instructions of one transaction, in place of a `Transaction`. The caller sets the fee payer and the lifetime, signs and sends.
+- `createConfigAndPoolWithFirstBuy` and `createConfigAndPoolWithFirstBuyWithTransferHook` return `{ createConfigInstructions, createPoolWithFirstBuyInstructions }` in place of `{ createConfigTx, createPoolWithFirstBuyTx }`. `migrateToDammV2` returns `instructions` in place of `transaction`, and its two position NFT keypairs are `KeyPairSigner`s already attached to the instructions.
+- `migrateToDammV1` and `migrateToDammV2` no longer add a compute unit limit, which was 500,000 and 600,000. Set it on the transaction message.
+- A builder parameter whose account signs is a `TransactionSigner`, which the builder attaches to its instructions. Every other key is an `Address`. `claimPartnerPoolCreationFee` takes the `feeClaimer` signer.
+- Keys are an `Address` in place of a `PublicKey`, 64-bit and wider integers are a `bigint` in place of a `BN`, and byte arrays are a `ReadonlyUint8Array` in place of a `Buffer` or a `number[]`.
+- Number arguments for values the program stores as integers, such as a percentage, a fee in basis points, a period count or a duration, have to be integers. A fractional value throws a `RangeError` in the functions that compute with it, where earlier releases accepted it.
+- The account and parameter types are the generated ones, under the same names.
+- The `derive*` functions are async.
+- The quote functions take a mint as the `Account<Mint>` of `@solana-program/token-2022`, in place of the `Mint` of `@solana/spl-token`.
+- Renamed `fromDecimalToBN` to `fromDecimalToBigInt`.
+
+### Removed
+
+- `createDbcProgram`, the `CreateDammV1MigrationMetadataAccounts` type, the `connection`, `commitment` and `program` properties of the client and the `program` property of the services. The client has `rpc`.
+- The dependencies `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token` and `bn.js`.
+
 ## [2.0.1] - 2026-11-13
 
 ### Added
