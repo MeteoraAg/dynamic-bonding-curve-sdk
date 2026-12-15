@@ -66,8 +66,7 @@ export type CreateLockerInstruction<
     TAccountEscrow extends string | AccountMeta<string> = string,
     TAccountEscrowToken extends string | AccountMeta<string> = string,
     TAccountPayer extends string | AccountMeta<string> = string,
-    TAccountTokenProgram extends string | AccountMeta<string> =
-        'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+    TAccountTokenProgram extends string | AccountMeta<string> = string,
     TAccountLockerProgram extends string | AccountMeta<string> =
         'LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn',
     TAccountLockerEventAuthority extends string | AccountMeta<string> = string,
@@ -187,7 +186,7 @@ export type CreateLockerAsyncInput<
     escrow: TAccountEscrow
     escrowToken: TAccountEscrowToken
     payer: TAccountPayer
-    tokenProgram?: TAccountTokenProgram
+    tokenProgram: TAccountTokenProgram
     lockerProgram?: TAccountLockerProgram
     lockerEventAuthority: TAccountLockerEventAuthority
     /** System program. */
@@ -389,10 +388,6 @@ export async function getCreateLockerInstructionAsync<
             { programAddress }
         )
     }
-    if (!accounts.tokenProgram.value) {
-        accounts.tokenProgram.value =
-            'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address<'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'>
-    }
     if (!accounts.lockerProgram.value) {
         accounts.lockerProgram.value =
             'LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn' as Address<'LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn'>
@@ -518,7 +513,7 @@ export type CreateLockerInput<
     escrow: TAccountEscrow
     escrowToken: TAccountEscrowToken
     payer: TAccountPayer
-    tokenProgram?: TAccountTokenProgram
+    tokenProgram: TAccountTokenProgram
     lockerProgram?: TAccountLockerProgram
     lockerEventAuthority: TAccountLockerEventAuthority
     /** System program. */
@@ -706,10 +701,6 @@ export function getCreateLockerInstruction<
     if (!accounts.poolAuthority.value) {
         accounts.poolAuthority.value =
             'FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM' as Address<'FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM'>
-    }
-    if (!accounts.tokenProgram.value) {
-        accounts.tokenProgram.value =
-            'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address<'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'>
     }
     if (!accounts.lockerProgram.value) {
         accounts.lockerProgram.value =

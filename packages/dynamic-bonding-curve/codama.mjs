@@ -61,10 +61,15 @@ async function render(idl, folder) {
     codama.update(extractPdasVisitor())
     codama.update(deduplicateIdenticalDefinedTypesVisitor())
     codama.update(setFixedAccountSizesVisitor())
-    codama.update(
-        setInstructionAccountDefaultValuesVisitor(
-            getCommonInstructionAccountDefaultRules()
+    // Codama's common rules default `tokenProgram` to the SPL Token program.
+    // Where the IDL names no address the program takes either token program,
+    // so the builder takes it from the caller.
+    const accountDefaultRules =
+        getCommonInstructionAccountDefaultRules().filter(
+            (rule) => !rule.account.test('tokenProgram')
         )
+    codama.update(
+        setInstructionAccountDefaultValuesVisitor(accountDefaultRules)
     )
     codama.update(transformU8ArraysToBytesVisitor())
     await codama.accept(
