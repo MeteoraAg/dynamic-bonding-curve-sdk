@@ -406,8 +406,10 @@ if (
 - `poolAuthority` defaults to the pool authority of the program.
 - Remaining accounts are not part of an input. Append them to the instruction's `accounts`.
 - An option inside a parameter struct takes `null` for none in the services and a Kit `Option` or `null` in the generated builders.
-- The generated `fetch` and `decode` functions do not check the account's owner or its discriminator.
+- The generated `fetch` and `decode` functions do not check the account's owner or its discriminator. `VirtualPool` and `TransferHookPool` share a layout, so either decodes as the other; `client.state.getPoolWithKind` checks the discriminator and tells them apart.
+- `fetchAll<Name>` and `fetchAllMaybe<Name>` send one `getMultipleAccounts` request, which takes at most 100 addresses.
 - The `identify` and `parse` functions do not check an instruction's `programAddress`; check it before parsing. An optional account that was left out holds the program address, and a parser returns `undefined` for it.
+- A `parse<Name>Instruction` function does not check the instruction's discriminator. Identify the instruction first, as in the example, or call `parseDynamicBondingCurveInstruction`, which does both.
 - An `emit_cpi!` event is the data of an inner instruction: 8 bytes of Anchor's event tag, then the event's discriminator and fields. Decode it with `get<Name>EventDecoder().decode(data, 8)`.
 - `ConfigParameters`, `LiquidityDistributionConfig`, `LiquidityVestingInfoParams`, `LockedVestingParams`, `MigratedPoolMarketCapFeeSchedulerParams`, `PoolConfig` and `PoolFeeParameters` are the SDK's own types, not the generated types of the same names.
 
