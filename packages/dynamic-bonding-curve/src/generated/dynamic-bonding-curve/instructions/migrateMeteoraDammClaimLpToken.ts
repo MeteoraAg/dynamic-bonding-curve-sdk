@@ -324,8 +324,8 @@ export async function getMigrateMeteoraDammClaimLpTokenInstructionAsync<
                 ),
                 getAddressEncoder().encode(
                     getAddressFromResolvedInstructionAccount(
-                        'migrationMetadata',
-                        accounts.migrationMetadata.value
+                        'lpMint',
+                        accounts.lpMint.value
                     )
                 ),
             ],
@@ -351,8 +351,8 @@ export async function getMigrateMeteoraDammClaimLpTokenInstructionAsync<
                 ),
                 getAddressEncoder().encode(
                     getAddressFromResolvedInstructionAccount(
-                        'migrationMetadata',
-                        accounts.migrationMetadata.value
+                        'lpMint',
+                        accounts.lpMint.value
                     )
                 ),
             ],

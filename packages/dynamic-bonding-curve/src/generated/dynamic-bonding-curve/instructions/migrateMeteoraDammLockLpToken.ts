@@ -457,8 +457,8 @@ export async function getMigrateMeteoraDammLockLpTokenInstructionAsync<
                 ),
                 getAddressEncoder().encode(
                     getAddressFromResolvedInstructionAccount(
-                        'migrationMetadata',
-                        accounts.migrationMetadata.value
+                        'lpMint',
+                        accounts.lpMint.value
                     )
                 ),
             ],

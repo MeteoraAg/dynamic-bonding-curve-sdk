@@ -93,6 +93,25 @@ typeNamed('MeteoraDammMigrationMetadata').type.fields.find(
     (field) => field.name === '_padding_0'
 ).name = 'padding_1'
 
+// Anchor writes `migration_metadata` as the mint seed of the LP token accounts
+// of these instructions. The program takes the mint from that account's
+// `lp_mint`, which each instruction also passes as `lp_mint`.
+for (const name of [
+    'migrate_meteora_damm_claim_lp_token',
+    'migrate_meteora_damm_lock_lp_token',
+]) {
+    const instruction = dbc.instructions.find(
+        (instruction) => instruction.name === name
+    )
+    for (const account of instruction.accounts) {
+        for (const seed of account.pda?.seeds ?? []) {
+            if (seed.kind === 'account' && seed.path === 'migration_metadata') {
+                seed.path = 'lp_mint'
+            }
+        }
+    }
+}
+
 await render(dbc, 'dynamic-bonding-curve')
 await render(
     trimIdl(readIdl('dynamic-vault'), {
