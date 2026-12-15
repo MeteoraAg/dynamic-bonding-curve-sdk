@@ -81,6 +81,19 @@ export type Vault = {
     lpMint: Address
     /** The list of strategy addresses that vault supports, vault can support up to MAX_STRATEGY strategies at the same time. */
     strategies: Array<Address>
+    /**
+     * Vault version. 0: LP shares priced with `lp_mint.supply`. 1: LP shares priced with `total_lp_supply`.
+     * Shares the 32 bytes of the former 30th strategy slot with `total_lp_supply` and `_padding0`.
+     */
+    version: number
+    /**
+     * LP supply tracked by the vault. Only changes when the vault mints or burns LP, so LP burned
+     * outside the vault (SPL Token lets anyone burn tokens held by the System Program or the
+     * incinerator) does not change the value of the remaining LP. Used when `version == 1`.
+     */
+    totalLpSupply: bigint
+    /** Padding, keeps the former 30th strategy slot at 32 bytes */
+    padding0: ReadonlyUint8Array
     /** The base address to create vault seeds */
     base: Address
     /** Admin of vault */
@@ -108,6 +121,19 @@ export type VaultArgs = {
     lpMint: Address | HasAddress
     /** The list of strategy addresses that vault supports, vault can support up to MAX_STRATEGY strategies at the same time. */
     strategies: Array<Address | HasAddress>
+    /**
+     * Vault version. 0: LP shares priced with `lp_mint.supply`. 1: LP shares priced with `total_lp_supply`.
+     * Shares the 32 bytes of the former 30th strategy slot with `total_lp_supply` and `_padding0`.
+     */
+    version: number
+    /**
+     * LP supply tracked by the vault. Only changes when the vault mints or burns LP, so LP burned
+     * outside the vault (SPL Token lets anyone burn tokens held by the System Program or the
+     * incinerator) does not change the value of the remaining LP. Used when `version == 1`.
+     */
+    totalLpSupply: number | bigint
+    /** Padding, keeps the former 30th strategy slot at 32 bytes */
+    padding0: ReadonlyUint8Array
     /** The base address to create vault seeds */
     base: Address | HasAddress
     /** Admin of vault */
@@ -130,7 +156,10 @@ export function getVaultEncoder(): FixedSizeEncoder<VaultArgs> {
             ['feeVault', getAddressEncoder()],
             ['tokenMint', getAddressEncoder()],
             ['lpMint', getAddressEncoder()],
-            ['strategies', getArrayEncoder(getAddressEncoder(), { size: 30 })],
+            ['strategies', getArrayEncoder(getAddressEncoder(), { size: 29 })],
+            ['version', getU8Encoder()],
+            ['totalLpSupply', getU64Encoder()],
+            ['padding0', fixEncoderSize(getBytesEncoder(), 23)],
             ['base', getAddressEncoder()],
             ['admin', getAddressEncoder()],
             ['operator', getAddressEncoder()],
@@ -151,7 +180,10 @@ export function getVaultDecoder(): FixedSizeDecoder<Vault> {
         ['feeVault', getAddressDecoder()],
         ['tokenMint', getAddressDecoder()],
         ['lpMint', getAddressDecoder()],
-        ['strategies', getArrayDecoder(getAddressDecoder(), { size: 30 })],
+        ['strategies', getArrayDecoder(getAddressDecoder(), { size: 29 })],
+        ['version', getU8Decoder()],
+        ['totalLpSupply', getU64Decoder()],
+        ['padding0', fixDecoderSize(getBytesDecoder(), 23)],
         ['base', getAddressDecoder()],
         ['admin', getAddressDecoder()],
         ['operator', getAddressDecoder()],

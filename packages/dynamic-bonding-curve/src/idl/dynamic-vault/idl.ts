@@ -8,7 +8,7 @@ export type Vault = {
     address: '24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi'
     metadata: {
         name: 'vault'
-        version: '0.9.4'
+        version: '0.9.5'
         spec: '0.1.0'
         description: 'Created with Anchor'
     }
@@ -53,12 +53,12 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
                     name: 'tokenRewardAcc'
-                    docs: ['tokenRewardAcc']
+                    docs: ['token_reward_acc']
                     writable: true
                 },
                 {
@@ -81,24 +81,24 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'userToken'
-                    docs: ['userToken']
+                    docs: ['user_token']
                     writable: true
                 },
                 {
                     name: 'userLp'
-                    docs: ['userLp']
+                    docs: ['user_lp']
                     writable: true
                 },
                 {
@@ -108,7 +108,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
             ]
@@ -140,19 +140,19 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'feeVault'
-                    docs: ['feeVault']
+                    docs: ['fee_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
@@ -161,7 +161,7 @@ export type Vault = {
                 },
                 {
                     name: 'collateralVault'
-                    docs: ['collateralVault']
+                    docs: ['collateral_vault']
                     writable: true
                 },
                 {
@@ -170,7 +170,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
@@ -348,12 +348,12 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
                     name: 'systemProgram'
-                    docs: ['systemProgram']
+                    docs: ['system_program']
                     address: '11111111111111111111111111111111'
                 },
             ]
@@ -481,12 +481,12 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
                     name: 'systemProgram'
-                    docs: ['systemProgram']
+                    docs: ['system_program']
                     address: '11111111111111111111111111111111'
                 },
             ]
@@ -597,6 +597,26 @@ export type Vault = {
             ]
         },
         {
+            name: 'migrateVault'
+            docs: [
+                'Move a legacy vault to version 1, which prices LP shares with a tracked LP supply. Permissionless.',
+            ]
+            discriminator: [139, 151, 25, 211, 120, 164, 24, 215]
+            accounts: [
+                {
+                    name: 'vault'
+                    docs: ['Vault account']
+                    writable: true
+                },
+                {
+                    name: 'lpMint'
+                    docs: ['LP mint of the vault']
+                    relations: ['vault']
+                },
+            ]
+            args: []
+        },
+        {
             name: 'removeStrategy'
             docs: ['remove a strategy']
             discriminator: [185, 238, 33, 91, 134, 210, 97, 26]
@@ -625,25 +645,25 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'feeVault'
-                    docs: ['feeVault']
+                    docs: ['fee_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
@@ -684,7 +704,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
@@ -699,7 +719,7 @@ export type Vault = {
                 {
                     name: 'tokenVaultAdvancePayment'
                     docs: [
-                        'tokenVaultAdvancePayment',
+                        'token_vault_advance_payment',
                         "the account must be different from token_vault and strategy's related token account",
                         'the owner of token_advance_payment must be vault',
                     ]
@@ -707,19 +727,19 @@ export type Vault = {
                 },
                 {
                     name: 'feeVault'
-                    docs: ['feeVault']
+                    docs: ['fee_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
@@ -841,24 +861,24 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'userToken'
-                    docs: ['userToken']
+                    docs: ['user_token']
                     writable: true
                 },
                 {
                     name: 'userLp'
-                    docs: ['userLp']
+                    docs: ['user_lp']
                     writable: true
                 },
                 {
@@ -868,7 +888,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
             ]
@@ -909,35 +929,35 @@ export type Vault = {
                 },
                 {
                     name: 'collateralVault'
-                    docs: ['collateralVault']
+                    docs: ['collateral_vault']
                     writable: true
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'feeVault'
-                    docs: ['feeVault']
+                    docs: ['fee_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'userToken'
-                    docs: ['userToken']
+                    docs: ['user_token']
                     writable: true
                 },
                 {
                     name: 'userLp'
-                    docs: ['userLp']
+                    docs: ['user_lp']
                     writable: true
                 },
                 {
@@ -947,7 +967,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
             ]
@@ -979,19 +999,19 @@ export type Vault = {
                 },
                 {
                     name: 'tokenVault'
-                    docs: ['tokenVault']
+                    docs: ['token_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'feeVault'
-                    docs: ['feeVault']
+                    docs: ['fee_vault']
                     writable: true
                     relations: ['vault']
                 },
                 {
                     name: 'lpMint'
-                    docs: ['lpMint']
+                    docs: ['lp_mint']
                     writable: true
                     relations: ['vault']
                 },
@@ -1000,7 +1020,7 @@ export type Vault = {
                 },
                 {
                     name: 'collateralVault'
-                    docs: ['collateralVault']
+                    docs: ['collateral_vault']
                     writable: true
                 },
                 {
@@ -1009,7 +1029,7 @@ export type Vault = {
                 },
                 {
                     name: 'tokenProgram'
-                    docs: ['tokenProgram']
+                    docs: ['token_program']
                     address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
                 },
                 {
@@ -1069,6 +1089,10 @@ export type Vault = {
             name: 'totalAmount'
             discriminator: [92, 200, 122, 145, 211, 203, 49, 205]
         },
+        {
+            name: 'vaultMigrated'
+            discriminator: [184, 13, 33, 52, 25, 239, 189, 81]
+        },
     ]
     errors: [
         {
@@ -1089,7 +1113,7 @@ export type Vault = {
         {
             code: 6003
             name: 'unAuthorized'
-            msg: 'unAuthorized'
+            msg: 'UnAuthorized'
         },
         {
             code: 6004
@@ -1181,6 +1205,21 @@ export type Vault = {
             name: 'undeterminedError'
             msg: 'Undetermined error'
         },
+        {
+            code: 6022
+            name: 'invalidLpOwner'
+            msg: 'User is not the owner of the LP token account'
+        },
+        {
+            code: 6023
+            name: 'invalidLpSupplyAccounting'
+            msg: 'Vault LP supply accounting is invalid'
+        },
+        {
+            code: 6024
+            name: 'vaultAlreadyMigrated'
+            msg: 'Vault is already migrated'
+        },
     ]
     types: [
         {
@@ -1191,12 +1230,12 @@ export type Vault = {
                 fields: [
                     {
                         name: 'lpMintAmount'
-                        docs: ['lpMintAmount']
+                        docs: ['lp_mint_amount']
                         type: 'u64'
                     },
                     {
                         name: 'tokenAmount'
-                        docs: ['tokenAmount']
+                        docs: ['token_amount']
                         type: 'u64'
                     },
                 ]
@@ -1210,7 +1249,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'strategyType'
-                        docs: ['strategyType']
+                        docs: ['strategy_type']
                         type: {
                             defined: {
                                 name: 'strategyType'
@@ -1219,12 +1258,12 @@ export type Vault = {
                     },
                     {
                         name: 'tokenAmount'
-                        docs: ['tokenAmount']
+                        docs: ['token_amount']
                         type: 'u64'
                     },
                     {
                         name: 'mintAccount'
-                        docs: ['mintAccount']
+                        docs: ['mint_account']
                         type: 'pubkey'
                     },
                 ]
@@ -1262,7 +1301,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'lpMintMore'
-                        docs: ['lpMintMore']
+                        docs: ['lp_mint_more']
                         type: 'u64'
                     },
                 ]
@@ -1276,12 +1315,12 @@ export type Vault = {
                 fields: [
                     {
                         name: 'lpUnmintAmount'
-                        docs: ['lpUnmintAmount']
+                        docs: ['lp_unmint_amount']
                         type: 'u64'
                     },
                     {
                         name: 'tokenAmount'
-                        docs: ['tokenAmount']
+                        docs: ['token_amount']
                         type: 'u64'
                     },
                 ]
@@ -1374,7 +1413,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'strategyIndex'
-                        docs: ['strategyIndex']
+                        docs: ['strategy_index']
                         type: 'u8'
                     },
                     {
@@ -1395,7 +1434,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'strategyType'
-                        docs: ['strategyType']
+                        docs: ['strategy_type']
                         type: {
                             defined: {
                                 name: 'strategyType'
@@ -1404,7 +1443,7 @@ export type Vault = {
                     },
                     {
                         name: 'tokenAmount'
-                        docs: ['tokenAmount']
+                        docs: ['token_amount']
                         type: 'u64'
                     },
                 ]
@@ -1469,7 +1508,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'strategyType'
-                        docs: ['strategyType']
+                        docs: ['strategy_type']
                         type: {
                             defined: {
                                 name: 'strategyType'
@@ -1478,12 +1517,12 @@ export type Vault = {
                     },
                     {
                         name: 'collateralAmount'
-                        docs: ['collateralAmount']
+                        docs: ['collateral_amount']
                         type: 'u64'
                     },
                     {
                         name: 'estimatedTokenAmount'
-                        docs: ['estimatedTokenAmount']
+                        docs: ['estimated_token_amount']
                         type: 'u64'
                     },
                 ]
@@ -1497,7 +1536,7 @@ export type Vault = {
                 fields: [
                     {
                         name: 'totalAmount'
-                        docs: ['totalAmount']
+                        docs: ['total_amount']
                         type: 'u64'
                     },
                 ]
@@ -1560,7 +1599,33 @@ export type Vault = {
                             'The list of strategy addresses that vault supports, vault can support up to MAX_STRATEGY strategies at the same time.',
                         ]
                         type: {
-                            array: ['pubkey', 30]
+                            array: ['pubkey', 29]
+                        }
+                    },
+                    {
+                        name: 'version'
+                        docs: [
+                            'Vault version. 0: LP shares priced with `lp_mint.supply`. 1: LP shares priced with `total_lp_supply`.',
+                            'Shares the 32 bytes of the former 30th strategy slot with `total_lp_supply` and `_padding0`.',
+                        ]
+                        type: 'u8'
+                    },
+                    {
+                        name: 'totalLpSupply'
+                        docs: [
+                            'LP supply tracked by the vault. Only changes when the vault mints or burns LP, so LP burned',
+                            'outside the vault (SPL Token lets anyone burn tokens held by the System Program or the',
+                            'incinerator) does not change the value of the remaining LP. Used when `version == 1`.',
+                        ]
+                        type: 'u64'
+                    },
+                    {
+                        name: 'padding0'
+                        docs: [
+                            'Padding, keeps the former 30th strategy slot at 32 bytes',
+                        ]
+                        type: {
+                            array: ['u8', 23]
                         }
                     },
                     {
@@ -1600,13 +1665,37 @@ export type Vault = {
                 fields: [
                     {
                         name: 'vaultBump'
-                        docs: ['vaultBump']
+                        docs: ['vault_bump']
                         type: 'u8'
                     },
                     {
                         name: 'tokenVaultBump'
-                        docs: ['tokenVaultBump']
+                        docs: ['token_vault_bump']
                         type: 'u8'
+                    },
+                ]
+            }
+        },
+        {
+            name: 'vaultMigrated'
+            docs: ['VaultMigrated event']
+            type: {
+                kind: 'struct'
+                fields: [
+                    {
+                        name: 'vault'
+                        docs: ['vault']
+                        type: 'pubkey'
+                    },
+                    {
+                        name: 'version'
+                        docs: ['version after migration']
+                        type: 'u8'
+                    },
+                    {
+                        name: 'totalLpSupply'
+                        docs: ['tracked LP supply after migration']
+                        type: 'u64'
                     },
                 ]
             }
