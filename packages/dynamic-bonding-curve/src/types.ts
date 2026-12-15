@@ -702,6 +702,8 @@ export type CreatorWithdrawSurplusParams = {
 export type WithdrawLeftoverParams = {
     payer: TransactionSigner
     pool: Address
+    /** The config's leftover receiver, which signs when the transfer charges a fee. */
+    leftoverReceiver?: TransactionSigner
 }
 
 export type CreateVirtualPoolMetadataParams = {

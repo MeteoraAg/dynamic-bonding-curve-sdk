@@ -3377,12 +3377,13 @@ withdrawLeftover(
 interface WithdrawLeftoverParams {
     payer: TransactionSigner // The payer of the transaction
     pool: Address // The pool address
+    leftoverReceiver?: TransactionSigner // The leftover receiver, when the base mint charges a transfer fee
 }
 ```
 
 **Returns**
 
-- `{ instructions }`. Signer: `payer`.
+- `{ instructions }`. Signers: `payer`, and `leftoverReceiver` when the base mint charges a transfer fee on the leftover.
 
 **Example**
 
@@ -3397,7 +3398,7 @@ const { instructions } = await client.migration.withdrawLeftover({
 
 - This function is called when there are leftover tokens in the Dynamic Bonding Curve pool after migration.
 - The leftover tokens will be sent to the `leftoverReceiver` that was specified in the config key.
-- When the base mint charges a transfer fee on the leftover, `leftoverReceiver` must sign the instruction.
+- When the base mint charges a transfer fee on the leftover, the leftover receiver must sign. Pass its signer as `leftoverReceiver`. Without it the account is still marked as a signer, for a signature added later.
 
 ---
 

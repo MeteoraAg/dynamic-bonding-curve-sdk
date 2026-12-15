@@ -9,10 +9,16 @@ import { beforeEach, describe, expect, test } from 'vitest'
 import {
     DAMM_V1_MIGRATION_FEE_ADDRESS,
     DAMM_V2_MIGRATION_FEE_ADDRESS,
+    DammV2BaseFeeMode,
+    DammV2DynamicFeeMode,
     deriveDbcPoolAddress,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
+    MigratedCollectFeeMode,
+    MigratedTransferFeeAuthorityOption,
     NATIVE_MINT,
+    TokenType,
+    TransferFeeWithheldAuthority,
     VAULT_PROGRAM_ID,
 } from '../src'
 import { deriveVaultPdas } from '../src/helpers/pda'
@@ -262,6 +268,94 @@ describe(
                 newCreator: newCreator.address,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
+        })
+    }
+)
+
+describe(
+    'withdrawLeftover with a base transfer fee',
+    { timeout: 60000 },
+    () => {
+        test("withdrawLeftover attaches the leftover receiver's signer when the base mint charges a transfer fee", async () => {
+            const svm = initializeSVM()
+            createNativeMint(svm)
+            const [partner, poolCreator, config, baseMint] = await Promise.all(
+                Array.from({ length: 4 }, generateKeyPairSigner)
+            )
+            for (const account of [partner, poolCreator]) {
+                fundSol(svm, account.address)
+            }
+            const dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
+
+            const curveConfig = buildTestCurveConfig({
+                migratedPoolFee: {
+                    collectFeeMode: MigratedCollectFeeMode.Compounding,
+                    dynamicFee: DammV2DynamicFeeMode.Enabled,
+                    poolFeeBps: 120,
+                    compoundingFeeBps: 0,
+                    baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
+                },
+            })
+            curveConfig.tokenType = TokenType.Token2022
+            const { instructions: createConfigInstructions } =
+                await dbcClient.partner.createConfig2({
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: partner,
+                    quoteMint: NATIVE_MINT,
+                    transferFeeParameters: {
+                        transferFeeBasisPoints: 250,
+                        withheldAuthority: TransferFeeWithheldAuthority.Partner,
+                        migratedTransferFeeAuthorityOption:
+                            MigratedTransferFeeAuthorityOption.Immutable,
+                    },
+                    ...curveConfig,
+                })
+            await sendTransaction(svm, createConfigInstructions, partner)
+
+            const { instructions: createPoolInstructions } =
+                await dbcClient.creator.createPool({
+                    baseMint,
+                    config: config.address,
+                    name: TOKEN_NAME,
+                    symbol: TOKEN_SYMBOL,
+                    uri: TOKEN_URI,
+                    payer: poolCreator,
+                    poolCreator,
+                })
+            await sendTransaction(svm, createPoolInstructions, poolCreator)
+            const pool = await deriveDbcPoolAddress(
+                NATIVE_MINT,
+                baseMint.address,
+                config.address
+            )
+
+            const receiverAccount = async (
+                leftoverReceiver?: KeyPairSigner
+            ) => {
+                const { instructions } =
+                    await dbcClient.migration.withdrawLeftover({
+                        pool,
+                        payer: poolCreator,
+                        leftoverReceiver,
+                    })
+                const withdrawIx = instructions.find(
+                    (ix) =>
+                        ix.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
+                )
+                return withdrawIx!.accounts!.find(
+                    (account) => account.address === partner.address
+                )!
+            }
+
+            const withoutSigner = await receiverAccount()
+            expect(isSignerRole(withoutSigner.role)).toBe(true)
+            expect('signer' in withoutSigner).toBe(false)
+
+            const withSigner = await receiverAccount(partner)
+            expect(isSignerRole(withSigner.role)).toBe(true)
+            expect('signer' in withSigner && withSigner.signer).toBe(partner)
         })
     }
 )

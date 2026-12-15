@@ -1,5 +1,6 @@
 import {
     AccountRole,
+    addSignersToInstruction,
     fetchEncodedAccount,
     generateKeyPairSigner,
     upgradeRoleToSigner,
@@ -94,6 +95,23 @@ function resolveDammConfig(
     return resolved
 }
 
+/** Marks `address` as a signer of `instruction` and attaches `signer` when it is that address's. */
+function withSigner(
+    instruction: Instruction,
+    address: Address,
+    signer?: TransactionSigner
+): Instruction {
+    const marked = {
+        ...instruction,
+        accounts: instruction.accounts?.map((account) =>
+            account.address === address
+                ? { ...account, role: upgradeRoleToSigner(account.role) }
+                : account
+        ),
+    }
+    return signer ? addSignersToInstruction([signer], marked) : marked
+}
+
 export class MigrationService extends DynamicBondingCurveProgram {
     /** Build a transaction that creates the locker escrow for the pool's locked vesting tokens. */
     async createLocker(
@@ -181,7 +199,9 @@ export class MigrationService extends DynamicBondingCurveProgram {
 
     /**
      * Build a transaction that withdraws leftover base tokens after migration.
-     * leftoverReceiver signs when the transfer charges a fee.
+     * The leftover receiver signs when the transfer charges a fee: pass its
+     * signer as `leftoverReceiver`. Without it the account is still marked as
+     * a signer, for a signature added later.
      */
     async withdrawLeftover(
         params: WithdrawLeftoverParams
@@ -213,31 +233,23 @@ export class MigrationService extends DynamicBondingCurveProgram {
             leftoverReceiver,
             tokenBaseProgram,
         })
-        if (
+        const chargesTransferFee =
             await this.leftoverWithdrawalChargesTransferFee(
                 virtualPool,
                 tokenBaseProgram
             )
-        ) {
-            return {
-                instructions: [
-                    ...preInstructions,
-                    {
-                        ...instruction,
-                        accounts: instruction.accounts.map((account) =>
-                            account.address === leftoverReceiver
-                                ? {
-                                      ...account,
-                                      role: upgradeRoleToSigner(account.role),
-                                  }
-                                : account
-                        ),
-                    },
-                ],
-            }
+        return {
+            instructions: [
+                ...preInstructions,
+                chargesTransferFee
+                    ? withSigner(
+                          instruction,
+                          leftoverReceiver,
+                          params.leftoverReceiver
+                      )
+                    : instruction,
+            ],
         }
-
-        return { instructions: [...preInstructions, instruction] }
     }
 
     async createDammV1MigrationMetadata(
