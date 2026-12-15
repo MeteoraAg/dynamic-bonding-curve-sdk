@@ -439,7 +439,12 @@ export class MigrationService extends DynamicBondingCurveProgram {
         } = await this.ensureDynamicVaults(payer, [baseMint, quoteMint])
 
         const lockEscrow = await deriveDammV1LockEscrowAddress(dammPool, owner)
-        if (!(await fetchEncodedAccount(this.rpc, lockEscrow)).exists) {
+        const lockEscrowAccount = await fetchEncodedAccount(
+            this.rpc,
+            lockEscrow
+        )
+        // A lock escrow address that holds lamports and no data is not created yet.
+        if (!lockEscrowAccount.exists || lockEscrowAccount.data.length === 0) {
             preInstructions.push(
                 createLockEscrowIx(payer, dammPool, lpMint, owner, lockEscrow)
             )

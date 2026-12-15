@@ -8,9 +8,11 @@ import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
     DAMM_V1_MIGRATION_FEE_ADDRESS,
+    DAMM_V1_PROGRAM_ID,
     DAMM_V2_MIGRATION_FEE_ADDRESS,
     DammV2BaseFeeMode,
     DammV2DynamicFeeMode,
+    deriveDammV1PoolAddress,
     deriveDbcPoolAddress,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
@@ -21,7 +23,10 @@ import {
     TransferFeeWithheldAuthority,
     VAULT_PROGRAM_ID,
 } from '../src'
-import { deriveVaultPdas } from '../src/helpers/pda'
+import {
+    deriveDammV1LockEscrowAddress,
+    deriveVaultPdas,
+} from '../src/helpers/pda'
 import { buildTestCurveConfig, fundSol } from './utils/common'
 import { createSvmRpc } from './utils/rpc'
 import { initializeSVM, sendTransaction } from './utils/svm'
@@ -167,6 +172,33 @@ describe(
             })
             expect(creatorTx.instructions.length).toBeGreaterThan(0)
             expect(partnerTx.instructions.length).toBeGreaterThan(0)
+        })
+
+        test('lockDammV1LpToken creates a lock escrow whose address holds lamports and no data', async () => {
+            const dammPool = await deriveDammV1PoolAddress(
+                dammV1Config,
+                baseMint.address,
+                NATIVE_MINT
+            )
+            fundSol(
+                svm,
+                await deriveDammV1LockEscrowAddress(
+                    dammPool,
+                    poolCreator.address
+                )
+            )
+
+            const tx = await dbcClient.migration.lockDammV1LpToken({
+                pool,
+                dammConfig: dammV1Config,
+                payer: poolCreator,
+                isPartner: false,
+            })
+            expect(
+                tx.instructions.filter(
+                    (ix) => ix.programAddress === DAMM_V1_PROGRAM_ID
+                )
+            ).toHaveLength(1)
         })
 
         test('claimDammV1LpToken builds transactions for creator and partner', async () => {
