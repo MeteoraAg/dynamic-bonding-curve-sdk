@@ -4,7 +4,6 @@ import {
 } from '../../constants'
 import type { QuoteDynamicFee, QuoteVolatilityTracker } from '../../types'
 import { SafeMath } from '../safeMath'
-import BN from 'bn.js'
 
 export function isDynamicFeeEnabled(dynamicFee: QuoteDynamicFee): boolean {
     return dynamicFee.initialized !== 0
@@ -17,17 +16,17 @@ export function isDynamicFeeEnabled(dynamicFee: QuoteDynamicFee): boolean {
 export function getVariableFeeNumerator(
     dynamicFee: QuoteDynamicFee,
     volatilityTracker: QuoteVolatilityTracker
-): BN {
+): bigint {
     if (!isDynamicFeeEnabled(dynamicFee)) {
-        return new BN(0)
+        return 0n
     }
     const volatilityTimesBinStep = SafeMath.mul(
         volatilityTracker.volatilityAccumulator,
-        new BN(dynamicFee.binStep)
+        BigInt(dynamicFee.binStep)
     )
     const vFee = SafeMath.mul(
         SafeMath.mul(volatilityTimesBinStep, volatilityTimesBinStep),
-        new BN(dynamicFee.variableFeeControl)
+        BigInt(dynamicFee.variableFeeControl)
     )
     return SafeMath.div(
         SafeMath.add(vFee, DYNAMIC_FEE_ROUNDING_OFFSET),

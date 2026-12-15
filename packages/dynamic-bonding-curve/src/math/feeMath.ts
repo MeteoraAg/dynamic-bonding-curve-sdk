@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { SafeMath } from './safeMath'
 import { mulDiv } from './utilsMath'
 import {
@@ -63,7 +62,7 @@ function baseFeeHandlerOf(poolFees: QuotePoolFees) {
 }
 
 /** The program's PoolFeesConfig::get_min_base_fee_numerator. */
-export function getMinBaseFeeNumerator(poolFees: QuotePoolFees): BN {
+export function getMinBaseFeeNumerator(poolFees: QuotePoolFees): bigint {
     return baseFeeHandlerOf(poolFees).getMinBaseFeeNumerator()
 }
 
@@ -71,11 +70,11 @@ export function getMinBaseFeeNumerator(poolFees: QuotePoolFees): BN {
 export function getTotalFeeNumeratorFromIncludedFeeAmount(
     poolFees: QuotePoolFees,
     volatilityTracker: QuoteVolatilityTracker,
-    currentPoint: BN,
-    activationPoint: BN,
-    includedFeeAmount: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
+    includedFeeAmount: bigint,
     tradeDirection: TradeDirection
-): BN {
+): bigint {
     const baseFeeNumerator = baseFeeHandlerOf(
         poolFees
     ).getBaseFeeNumeratorFromIncludedFeeAmount(
@@ -95,11 +94,11 @@ export function getTotalFeeNumeratorFromIncludedFeeAmount(
 export function getTotalFeeNumeratorFromExcludedFeeAmount(
     poolFees: QuotePoolFees,
     volatilityTracker: QuoteVolatilityTracker,
-    currentPoint: BN,
-    activationPoint: BN,
-    excludedFeeAmount: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
+    excludedFeeAmount: bigint,
     tradeDirection: TradeDirection
-): BN {
+): bigint {
     const baseFeeNumerator = baseFeeHandlerOf(
         poolFees
     ).getBaseFeeNumeratorFromExcludedFeeAmount(
@@ -117,23 +116,22 @@ export function getTotalFeeNumeratorFromExcludedFeeAmount(
 
 /** Base plus dynamic fee numerator, capped at MAX_FEE_NUMERATOR. */
 export function getTotalFeeNumerator(
-    baseFeeNumerator: BN,
+    baseFeeNumerator: bigint,
     dynamicFee: QuoteDynamicFee,
     volatilityTracker: QuoteVolatilityTracker
-): BN {
-    return BN.min(
-        SafeMath.add(
-            getVariableFeeNumerator(dynamicFee, volatilityTracker),
-            baseFeeNumerator
-        ),
-        new BN(MAX_FEE_NUMERATOR)
+): bigint {
+    const total = SafeMath.add(
+        getVariableFeeNumerator(dynamicFee, volatilityTracker),
+        baseFeeNumerator
     )
+    const maxFeeNumerator = BigInt(MAX_FEE_NUMERATOR)
+    return total < maxFeeNumerator ? total : maxFeeNumerator
 }
 
 /** Take the fee out of an amount and split it; the program's get_fee_on_amount. */
 export function getFeeOnAmount(
-    tradeFeeNumerator: BN,
-    amount: BN,
+    tradeFeeNumerator: bigint,
+    amount: bigint,
     hasReferral: boolean
 ): FeeOnAmountResult {
     const [amountAfterFee, feeAmount] = getExcludedFeeAmount(
@@ -152,21 +150,19 @@ export function getFeeOnAmount(
  * PROTOCOL_FEE_PERCENT of the fee and the referrer HOST_FEE_PERCENT of that,
  * both rounded down.
  */
-export function splitFees(feeAmount: BN, hasReferral: boolean): [BN, BN, BN] {
+export function splitFees(
+    feeAmount: bigint,
+    hasReferral: boolean
+): [bigint, bigint, bigint] {
     const protocolFee = mulDiv(
         feeAmount,
-        new BN(PROTOCOL_FEE_PERCENT),
-        new BN(100),
+        BigInt(PROTOCOL_FEE_PERCENT),
+        100n,
         Rounding.Down
     )
     const tradingFee = SafeMath.sub(feeAmount, protocolFee)
     const referralFee = hasReferral
-        ? mulDiv(
-              protocolFee,
-              new BN(HOST_FEE_PERCENT),
-              new BN(100),
-              Rounding.Down
-          )
-        : new BN(0)
+        ? mulDiv(protocolFee, BigInt(HOST_FEE_PERCENT), 100n, Rounding.Down)
+        : 0n
     return [tradingFee, SafeMath.sub(protocolFee, referralFee), referralFee]
 }

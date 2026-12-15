@@ -1,5 +1,4 @@
 import Decimal from 'decimal.js'
-import BN from 'bn.js'
 import {
     TokenDecimal,
     type BaseFee,
@@ -51,23 +50,23 @@ import {
     getTotalVestingAmount,
 } from './vesting'
 import { getInitialLiquidityFromDeltaBase } from '../math/curve'
-import { convertToLamports, fromDecimalToBN } from './utils'
+import { convertToLamports, fromDecimalToBigInt } from './utils'
 
 type CurveInputs = {
     baseFee: BaseFee
     lockedVestingParams: LockedVestingParameters
     partnerLiquidityVestingInfo: LiquidityVestingInfoParameters
     creatorLiquidityVestingInfo: LiquidityVestingInfoParameters
-    poolCreationFeeInLamports: BN
+    poolCreationFeeInLamports: bigint
     migratedPoolFeeResult: MigratedPoolFeeResult
-    totalSupply: BN
-    totalLeftover: BN
-    totalVestingAmount: BN
+    totalSupply: bigint
+    totalLeftover: bigint
+    totalVestingAmount: bigint
 }
 
 type CurveResult = {
-    migrationQuoteThreshold: BN
-    sqrtStartPrice: BN
+    migrationQuoteThreshold: bigint
+    sqrtStartPrice: bigint
     curve: ConfigParameters['curve']
 }
 
@@ -175,7 +174,7 @@ function toConfigParameters(
             migratedPoolFeeResult.migratedPoolMarketCapFeeSchedulerParams,
         enableFirstSwapWithMinFee: fee.enableFirstSwapWithMinFee,
         compoundingFeeBps: migratedPoolFeeResult.compoundingFeeBps,
-        padding: [],
+        padding: new Uint8Array(2),
         curve: result.curve,
     }
 }
@@ -198,7 +197,7 @@ function finishCurve(
         params.migration.migrationFee.feePercentage,
         inputs.migratedPoolFeeResult.migratedPoolFee.collectFeeMode
     )
-    if (totalDynamicSupply.sub(inputs.totalSupply).gt(inputs.totalLeftover)) {
+    if (totalDynamicSupply - inputs.totalSupply > inputs.totalLeftover) {
         throw new Error(
             'leftover is too small to cover the migration base rounding'
         )
@@ -206,8 +205,8 @@ function finishCurve(
     return toConfigParameters(params, inputs, result)
 }
 
-function assertPositiveSwapAmount(swapAmount: BN): void {
-    if (swapAmount.lte(new BN(0))) {
+function assertPositiveSwapAmount(swapAmount: bigint): void {
+    if (swapAmount <= 0n) {
         throw new Error(
             'migration base, locked vesting and leftover exceed the total supply'
         )
@@ -249,10 +248,11 @@ function migrationCurveInputs(
         inputs.migratedPoolFeeResult.migratedPoolFee.collectFeeMode
     )
 
-    const swapAmount = inputs.totalSupply
-        .sub(migrationBaseAmount)
-        .sub(inputs.totalVestingAmount)
-        .sub(inputs.totalLeftover)
+    const swapAmount =
+        inputs.totalSupply -
+        migrationBaseAmount -
+        inputs.totalVestingAmount -
+        inputs.totalLeftover
     assertPositiveSwapAmount(swapAmount)
 
     return {
@@ -300,11 +300,11 @@ export function buildCurve(params: BuildCurveParams): ConfigParameters {
         migratedCollectFeeMode
     )
     const lastLiquidity = getInitialLiquidityFromDeltaBase(
-        inputs.totalSupply.sub(totalDynamicSupply),
+        inputs.totalSupply - totalDynamicSupply,
         MAX_SQRT_PRICE,
         migrateSqrtPrice
     )
-    if (!lastLiquidity.isZero()) {
+    if (lastLiquidity !== 0n) {
         curve.push({ sqrtPrice: MAX_SQRT_PRICE, liquidity: lastLiquidity })
     }
 
@@ -424,7 +424,7 @@ export function buildCurveWithTwoSegments(
         p1.pow(3).mul(p2).pow(0.25),
         p1.mul(p2.pow(3)).pow(0.25),
         p1.mul(p2).sqrt(),
-    ].map((price) => fromDecimalToBN(price))
+    ].map((price) => fromDecimalToBigInt(price))
 
     const twoCurve = midSqrtPrices
         .map((midSqrtPrice) =>
@@ -483,10 +483,7 @@ export function buildCurveWithMidPrice(
         tokenBaseDecimal,
         tokenQuoteDecimal
     )
-    if (
-        midSqrtPrice.lte(initialSqrtPrice) ||
-        midSqrtPrice.gte(migrateSqrtPrice)
-    ) {
+    if (midSqrtPrice <= initialSqrtPrice || midSqrtPrice >= migrateSqrtPrice) {
         throw new Error(
             'midPrice must be between the initial and migration prices'
         )
@@ -520,7 +517,7 @@ export function buildCurveWithMidPrice(
 function segmentedCurve(
     params: BuildCurveBaseParams,
     inputs: CurveInputs,
-    sqrtPrices: BN[],
+    sqrtPrices: bigint[],
     liquidityWeights: number[]
 ): CurveResult {
     const { migrationOption, migrationFee } = params.migration
@@ -529,9 +526,8 @@ function segmentedCurve(
     const pMin = sqrtPrices[0]
     const pMax = sqrtPrices[sqrtPrices.length - 1]
 
-    const totalSwapAndMigrationAmount = inputs.totalSupply
-        .sub(inputs.totalVestingAmount)
-        .sub(inputs.totalLeftover)
+    const totalSwapAndMigrationAmount =
+        inputs.totalSupply - inputs.totalVestingAmount - inputs.totalLeftover
     assertPositiveSwapAmount(totalSwapAndMigrationAmount)
 
     // Swap_Amount = sum(li * (1/p(i-1) - 1/pi))
@@ -565,20 +561,20 @@ function segmentedCurve(
 
     const curve = liquidityWeights.map((weight, i) => ({
         sqrtPrice: sqrtPrices[i + 1],
-        liquidity: fromDecimalToBN(l1.mul(new Decimal(weight))),
+        liquidity: fromDecimalToBigInt(l1.mul(new Decimal(weight))),
     }))
 
     const swapBaseAmount = getBaseTokenForSwap(pMin, pMax, curve)
-    const migrationAmount = totalSwapAndMigrationAmount.sub(
+    const migrationAmount =
+        totalSwapAndMigrationAmount -
         getSwapAmountWithBuffer(swapBaseAmount, pMin, curve)
-    )
     const migrationQuoteAmount = getMigrationQuoteAmountFromMigrationBase(
         migrationAmount,
         pMax,
         migrationOption,
         migratedCollectFeeMode
     )
-    const migrationQuoteThreshold = fromDecimalToBN(
+    const migrationQuoteThreshold = fromDecimalToBigInt(
         getMigrationQuoteThresholdFromMigrationQuoteAmount(
             new Decimal(migrationQuoteAmount.toString()),
             new Decimal(migrationFee.feePercentage)
@@ -624,7 +620,9 @@ export function buildCurveWithLiquidityWeights(
     const sqrtPrices = [pMin]
     for (let i = 1; i < MAX_CURVE_POINT; i++) {
         sqrtPrices.push(
-            fromDecimalToBN(q.mul(new Decimal(sqrtPrices[i - 1].toString())))
+            fromDecimalToBigInt(
+                q.mul(new Decimal(sqrtPrices[i - 1].toString()))
+            )
         )
     }
     sqrtPrices.push(pMax)
@@ -656,7 +654,7 @@ export function buildCurveWithCustomSqrtPrices(
         )
     }
     for (let i = 1; i < sqrtPrices.length; i++) {
-        if (sqrtPrices[i].lte(sqrtPrices[i - 1])) {
+        if (sqrtPrices[i] <= sqrtPrices[i - 1]) {
             throw new Error('sqrtPrices must be in ascending order')
         }
     }

@@ -1,10 +1,15 @@
-import { PublicKey, Transaction } from '@solana/web3.js'
+import type { Address, Instruction, TransactionSigner } from '@solana/kit'
 import {
     DynamicBondingCurveProgram,
     type TransferHookTransfer,
 } from './program'
 import {
     AccountsType,
+    getSwap2Instruction,
+    getSwap2WithTransferHookInstruction,
+    getSwapInstruction,
+} from '../generated/dynamic-bonding-curve'
+import {
     BaseFeeMode,
     SwapMode,
     TradeDirection,
@@ -30,7 +35,7 @@ import {
     swapQuotePartialFill,
 } from '../math/swapQuote'
 import { prepareSwapAccounts } from '../helpers/swap'
-import BN from 'bn.js'
+import { withRemainingAccounts } from '../helpers/instructions'
 
 export class PoolService extends DynamicBondingCurveProgram {
     /**
@@ -39,13 +44,13 @@ export class PoolService extends DynamicBondingCurveProgram {
      * when either side is SOL.
      */
     private async prepareSwap(params: {
-        pool: PublicKey
-        owner: PublicKey
-        payer?: PublicKey
-        referralTokenAccount: PublicKey | null
+        pool: Address
+        owner: TransactionSigner
+        payer?: TransactionSigner
+        referralTokenAccount: Address | null
         swapBaseForQuote: boolean
-        amountIn: BN
-        wrapAmount: BN
+        amountIn: bigint
+        wrapAmount: bigint
         transferHook: boolean
     }) {
         const { pool, owner, swapBaseForQuote, referralTokenAccount } = params
@@ -73,11 +78,10 @@ export class PoolService extends DynamicBondingCurveProgram {
                 poolConfigState
             )
         const swapAccounts = await prepareSwapAccounts({
-            connection: this.connection,
-            commitment: this.commitment,
+            rpc: this.rpc,
             payer: params.payer ?? owner,
             inputOwner: owner,
-            outputOwner: owner,
+            outputOwner: owner.address,
             unwrapAuthority: owner,
             inputMint,
             outputMint,
@@ -94,14 +98,14 @@ export class PoolService extends DynamicBondingCurveProgram {
             poolConfigState,
             ...swapAccounts,
             accounts: {
+                ...(await this.programAccounts()),
                 baseMint: virtualPool.poolState.baseMint,
                 quoteMint: poolConfigState.quoteMint,
                 pool,
                 baseVault: virtualPool.poolState.baseVault,
                 quoteVault: virtualPool.poolState.quoteVault,
                 config: virtualPool.poolState.config,
-                poolAuthority: this.poolAuthority,
-                referralTokenAccount,
+                referralTokenAccount: referralTokenAccount ?? undefined,
                 inputTokenAccount: swapAccounts.inputTokenAccount,
                 outputTokenAccount: swapAccounts.outputTokenAccount,
                 payer: owner,
@@ -116,9 +120,9 @@ export class PoolService extends DynamicBondingCurveProgram {
     }
 
     private swap2Amounts(params: Swap2Params): {
-        amount0: BN
-        amount1: BN
-        wrapAmount: BN
+        amount0: bigint
+        amount1: bigint
+        wrapAmount: bigint
     } {
         if (params.swapMode === SwapMode.ExactOut) {
             return {
@@ -135,7 +139,7 @@ export class PoolService extends DynamicBondingCurveProgram {
     }
 
     /** Build an exact-in swap transaction for an existing pool. */
-    async swap(params: SwapParams): Promise<Transaction> {
+    async swap(params: SwapParams): Promise<{ instructions: Instruction[] }> {
         const { amountIn, minimumAmountOut } = params
         const {
             accounts,
@@ -149,13 +153,19 @@ export class PoolService extends DynamicBondingCurveProgram {
             transferHook: false,
         })
 
-        return this.program.methods
-            .swap({ amountIn, minimumAmountOut })
-            .accountsPartial(accounts)
-            .remainingAccounts(remainingAccounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                withRemainingAccounts(
+                    getSwapInstruction({
+                        ...accounts,
+                        params: { amountIn, minimumAmountOut },
+                    }),
+                    remainingAccounts
+                ),
+                ...postInstructions,
+            ],
+        }
     }
 
     /**
@@ -163,7 +173,7 @@ export class PoolService extends DynamicBondingCurveProgram {
      * SwapMode.ExactOut. Exact-out takes amountOut and maximumAmountIn; the
      * other modes take amountIn and minimumAmountOut.
      */
-    async swap2(params: Swap2Params): Promise<Transaction> {
+    async swap2(params: Swap2Params): Promise<{ instructions: Instruction[] }> {
         const { amount0, amount1, wrapAmount } = this.swap2Amounts(params)
         const {
             accounts,
@@ -177,17 +187,25 @@ export class PoolService extends DynamicBondingCurveProgram {
             transferHook: false,
         })
 
-        return this.program.methods
-            .swap2({ amount0, amount1, swapMode: params.swapMode })
-            .accountsPartial(accounts)
-            .remainingAccounts(remainingAccounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                withRemainingAccounts(
+                    getSwap2Instruction({
+                        ...accounts,
+                        params: { amount0, amount1, swapMode: params.swapMode },
+                    }),
+                    remainingAccounts
+                ),
+                ...postInstructions,
+            ],
+        }
     }
 
     /** swap2 for a pool whose base mint has a transfer hook. */
-    async swap2WithTransferHook(params: Swap2Params): Promise<Transaction> {
+    async swap2WithTransferHook(
+        params: Swap2Params
+    ): Promise<{ instructions: Instruction[] }> {
         const { swapBaseForQuote, owner, referralTokenAccount } = params
         const { amount0, amount1, wrapAmount } = this.swap2Amounts(params)
         const {
@@ -204,6 +222,7 @@ export class PoolService extends DynamicBondingCurveProgram {
             transferHook: true,
         })
 
+        const { poolAuthority } = await this.programAccounts()
         const baseVault = virtualPool.poolState.baseVault
         const transferHookTransfers: TransferHookTransfer[] = [
             swapBaseForQuote
@@ -211,13 +230,13 @@ export class PoolService extends DynamicBondingCurveProgram {
                       accountsType: AccountsType.TransferHookBase,
                       source: accounts.inputTokenAccount,
                       destination: baseVault,
-                      authority: owner,
+                      authority: owner.address,
                   }
                 : {
                       accountsType: AccountsType.TransferHookBase,
                       source: baseVault,
                       destination: accounts.outputTokenAccount,
-                      authority: this.poolAuthority,
+                      authority: poolAuthority,
                   },
         ]
         if (
@@ -234,7 +253,7 @@ export class PoolService extends DynamicBondingCurveProgram {
                 accountsType: AccountsType.TransferHookBaseReferral,
                 source: baseVault,
                 destination: referralTokenAccount,
-                authority: this.poolAuthority,
+                authority: poolAuthority,
             })
         }
         const transferHookAccounts =
@@ -244,16 +263,20 @@ export class PoolService extends DynamicBondingCurveProgram {
             )
         remainingAccounts.push(...transferHookAccounts.accounts)
 
-        return this.program.methods
-            .swap2WithTransferHook(
-                { amount0, amount1, swapMode: params.swapMode },
-                transferHookAccounts.info
-            )
-            .accountsPartial(accounts)
-            .remainingAccounts(remainingAccounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                withRemainingAccounts(
+                    getSwap2WithTransferHookInstruction({
+                        ...accounts,
+                        params: { amount0, amount1, swapMode: params.swapMode },
+                        transferHookAccountsInfo: transferHookAccounts.info,
+                    }),
+                    remainingAccounts
+                ),
+                ...postInstructions,
+            ],
+        }
     }
 
     /** Quote an exact-in swap for the original swap instruction. */
@@ -281,10 +304,10 @@ export class PoolService extends DynamicBondingCurveProgram {
         params: SwapQuote2Params & {
             swapMode: SwapMode.ExactIn | SwapMode.PartialFill
         }
-    ): SwapQuote2Result & { minimumAmountOut: BN }
+    ): SwapQuote2Result & { minimumAmountOut: bigint }
     swapQuote2(
         params: SwapQuote2Params & { swapMode: SwapMode.ExactOut }
-    ): SwapQuote2Result & { maximumAmountIn: BN }
+    ): SwapQuote2Result & { maximumAmountIn: bigint }
     swapQuote2(params: SwapQuote2Params): SwapQuote2Result
     swapQuote2(params: SwapQuote2Params): SwapQuote2Result {
         const {

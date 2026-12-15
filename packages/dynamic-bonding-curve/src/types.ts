@@ -1,73 +1,90 @@
-import type { Accounts, BN, IdlAccounts, IdlTypes } from '@coral-xyz/anchor'
-import type { DynamicBondingCurve } from './idl/dynamic-bonding-curve/idl'
-import type { Mint } from '@solana/spl-token'
 import type {
+    Account,
     AccountMeta,
-    Keypair,
-    PublicKey,
-    Transaction,
-} from '@solana/web3.js'
+    Address,
+    Instruction,
+    KeyPairSigner,
+    TransactionSigner,
+} from '@solana/kit'
+import type { Mint } from '@solana-program/token-2022'
+import type {
+    BaseFeeConfig,
+    ConfigParameters as GeneratedConfigParameters,
+    ConfigWithTransferHook,
+    CreatePartnerMetadataParameters,
+    CreateVirtualPoolMetadataParameters,
+    DynamicFeeConfig,
+    DynamicFeeParameters,
+    LiquidityDistributionParameters,
+    LiquidityVestingInfoParams as GeneratedLiquidityVestingInfoParams,
+    LockedVestingParams as GeneratedLockedVestingParams,
+    MeteoraDammMigrationMetadata,
+    MigratedPoolFee,
+    MigrationFee,
+    MigratedPoolMarketCapFeeSchedulerParams as GeneratedMigratedPoolMarketCapFeeSchedulerParams,
+    PartnerMetadata,
+    PoolConfigState,
+    PoolFeeParameters as GeneratedPoolFeeParameters,
+    PoolFeesConfig,
+    SwapResult,
+    SwapResult2,
+    TokenBadge,
+    TokenSupplyParams,
+    TransferFeeParameters,
+    TransferHookAccountsInfo,
+    TransferHookPool,
+    VirtualPool,
+    VirtualPoolMetadata,
+    VolatilityTracker,
+} from './generated/dynamic-bonding-curve'
 
-type DbcInstruction<
-    TName extends DynamicBondingCurve['instructions'][number]['name'],
-> = Extract<DynamicBondingCurve['instructions'][number], { name: TName }>
+export type {
+    BaseFeeConfig,
+    ConfigWithTransferHook,
+    CreatePartnerMetadataParameters,
+    CreateVirtualPoolMetadataParameters,
+    DynamicFeeConfig,
+    DynamicFeeParameters,
+    LiquidityDistributionParameters,
+    MeteoraDammMigrationMetadata,
+    MigratedPoolFee,
+    MigrationFee,
+    PartnerMetadata,
+    PoolFeesConfig,
+    SwapResult,
+    SwapResult2,
+    TokenBadge,
+    TransferFeeParameters,
+    TransferHookAccountsInfo,
+    TransferHookPool,
+    VirtualPool,
+    VirtualPoolMetadata,
+    VolatilityTracker,
+}
 
-export type CreateDammV1MigrationMetadataAccounts = Accounts<
-    DbcInstruction<'migrationMeteoraDammCreateMetadata'>
->['migrationMeteoraDammCreateMetadata']
+export type ProgramAccount<T> = { publicKey: Address; account: T }
 
-export type ConfigParameters = IdlTypes<DynamicBondingCurve>['configParameters']
-export type LockedVestingParameters =
-    IdlTypes<DynamicBondingCurve>['lockedVestingParams']
-
-export type PoolFeeParameters =
-    IdlTypes<DynamicBondingCurve>['poolFeeParameters']
-
-export type DynamicFeeParameters =
-    IdlTypes<DynamicBondingCurve>['dynamicFeeParameters']
-
-export type LiquidityDistributionParameters =
-    IdlTypes<DynamicBondingCurve>['liquidityDistributionParameters']
-
+export type ConfigParameters = Omit<
+    GeneratedConfigParameters,
+    'poolFees' | 'tokenSupply'
+> & {
+    poolFees: PoolFeeParameters
+    tokenSupply: TokenSupplyParams | null
+}
+export type LockedVestingParameters = GeneratedLockedVestingParams
+export type PoolFeeParameters = Omit<
+    GeneratedPoolFeeParameters,
+    'dynamicFee'
+> & {
+    dynamicFee: DynamicFeeParameters | null
+}
 export type MigratedPoolMarketCapFeeSchedulerParameters =
-    IdlTypes<DynamicBondingCurve>['migratedPoolMarketCapFeeSchedulerParams']
+    GeneratedMigratedPoolMarketCapFeeSchedulerParams
+export type LiquidityVestingInfoParameters = GeneratedLiquidityVestingInfoParams
 
-export type LiquidityVestingInfoParameters =
-    IdlTypes<DynamicBondingCurve>['liquidityVestingInfoParams']
-
-export type CreateVirtualPoolMetadataParameters =
-    IdlTypes<DynamicBondingCurve>['createVirtualPoolMetadataParameters']
-
-export type CreatePartnerMetadataParameters =
-    IdlTypes<DynamicBondingCurve>['createPartnerMetadataParameters']
-
-export type PoolFeesConfig = IdlTypes<DynamicBondingCurve>['poolFeesConfig']
-
-export type BaseFeeConfig = IdlTypes<DynamicBondingCurve>['baseFeeConfig']
-
-export type DynamicFeeConfig = IdlTypes<DynamicBondingCurve>['dynamicFeeConfig']
-
-export type MigratedPoolFee = IdlTypes<DynamicBondingCurve>['migratedPoolFee']
-
-export type SwapResult = IdlTypes<DynamicBondingCurve>['swapResult']
-
-export type SwapResult2 = IdlTypes<DynamicBondingCurve>['swapResult2']
-
-export type TransferFeeParameters =
-    IdlTypes<DynamicBondingCurve>['transferFeeParameters']
-
-export type TransferHookAccountsInfo =
-    IdlTypes<DynamicBondingCurve>['transferHookAccountsInfo']
-
-export type VolatilityTracker =
-    IdlTypes<DynamicBondingCurve>['volatilityTracker']
-
-export type PoolConfig = IdlAccounts<DynamicBondingCurve>['poolConfig']
-
-export type ConfigWithTransferHook =
-    IdlAccounts<DynamicBondingCurve>['configWithTransferHook']
-
-export type VirtualPool = IdlAccounts<DynamicBondingCurve>['virtualPool']
+// A config is a PoolConfig account or the struct inside a
+// ConfigWithTransferHook account, which has no discriminator.
+export type PoolConfig = PoolConfigState
 
 // The fields the quote math reads. A PoolConfig and a VirtualPool satisfy
 // them, and so does a buildCurve result before the accounts exist.
@@ -101,27 +118,13 @@ export type QuotePoolConfig = Pick<
     | 'quoteTokenFlag'
     | 'transferFeeFlag'
     | 'transferFeeBasisPoints'
-> & { poolFees: QuotePoolFees; quoteMint?: PublicKey }
+> & { poolFees: QuotePoolFees; quoteMint?: Address }
 export type QuoteVirtualPool = {
     poolState: Pick<
         VirtualPool['poolState'],
         'sqrtPrice' | 'quoteReserve' | 'activationPoint' | 'hasSwap'
     > & { volatilityTracker: QuoteVolatilityTracker }
 }
-
-export type TransferHookPool =
-    IdlAccounts<DynamicBondingCurve>['transferHookPool']
-
-export type MeteoraDammMigrationMetadata =
-    IdlAccounts<DynamicBondingCurve>['meteoraDammMigrationMetadata']
-
-export type PartnerMetadata =
-    IdlAccounts<DynamicBondingCurve>['partnerMetadata']
-
-export type VirtualPoolMetadata =
-    IdlAccounts<DynamicBondingCurve>['virtualPoolMetadata']
-
-export type TokenBadge = IdlAccounts<DynamicBondingCurve>['tokenBadge']
 
 export enum ActivationType {
     Slot = 0,
@@ -236,23 +239,14 @@ export enum MigratedTransferFeeAuthorityOption {
     Partner = 3,
 }
 
-export const AccountsType = {
-    TransferHookBase: {
-        transferHookBase: {},
-    },
-    TransferHookBaseReferral: {
-        transferHookBaseReferral: {},
-    },
-} as const
-
 export type CreateConfigParams = ConfigParameters & {
-    config: PublicKey
-    feeClaimer: PublicKey
-    leftoverReceiver: PublicKey
-    quoteMint: PublicKey
-    payer: PublicKey
+    config: TransactionSigner
+    feeClaimer: Address
+    leftoverReceiver: Address
+    quoteMint: Address
+    payer: TransactionSigner
     /** @deprecated The SDK derives the quote mint's token badge when the mint needs one, and throws if this is a different address. */
-    tokenBadge?: PublicKey
+    tokenBadge?: Address
 }
 
 export type CreateConfig2Params = CreateConfigParams & {
@@ -260,13 +254,14 @@ export type CreateConfig2Params = CreateConfigParams & {
 }
 
 export type CreateConfigWithTransferHookParams = CreateConfigParams & {
-    transferHookProgram: PublicKey
+    transferHookProgram: Address
 }
 
-export type CreateDammV1MigrationMetadataParams = Omit<
-    CreateDammV1MigrationMetadataAccounts,
-    'program' | 'eventAuthority' | 'systemProgram' | 'migrationMetadata'
->
+export type CreateDammV1MigrationMetadataParams = {
+    virtualPool: Address
+    config: Address
+    payer: TransactionSigner
+}
 
 // firstFactor - feeScheduler: numberOfPeriod, rateLimiter: feeIncrementBps
 // secondFactor - feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
@@ -316,11 +311,6 @@ export type FeeConfig = {
     creatorTradingFeePercentage: number
     poolCreationFee: number
     enableFirstSwapWithMinFee: boolean
-}
-
-export type MigrationFee = {
-    feePercentage: number
-    creatorFeePercentage: number
 }
 
 export type MigratedPoolFeeConfig = {
@@ -410,7 +400,7 @@ export type BuildCurveWithLiquidityWeightsParams = BuildCurveBaseParams & {
 }
 
 export type BuildCurveWithCustomSqrtPricesParams = BuildCurveBaseParams & {
-    sqrtPrices: BN[] // Array of custom sqrt prices (must be in ascending order)
+    sqrtPrices: bigint[] // Array of custom sqrt prices (must be in ascending order)
     liquidityWeights?: number[] // Optional weights for each segment. If not provided, liquidity is distributed evenly
 }
 
@@ -418,33 +408,33 @@ export type InitializePoolBaseParams = {
     name: string
     symbol: string
     uri: string
-    pool: PublicKey
-    config: PublicKey
-    payer: PublicKey
-    poolCreator: PublicKey
-    baseMint: PublicKey
-    baseVault: PublicKey
-    quoteVault: PublicKey
-    quoteMint: PublicKey
+    pool: Address
+    config: Address
+    payer: TransactionSigner
+    poolCreator: TransactionSigner
+    baseMint: TransactionSigner
+    baseVault: Address
+    quoteVault: Address
+    quoteMint: Address
     /** @deprecated The SDK derives the quote mint's token badge when the mint needs one, and throws if this is a different address. */
-    tokenBadge?: PublicKey
+    tokenBadge?: Address
 }
 
 export type CreatePoolParams = {
     name: string
     symbol: string
     uri: string
-    payer: PublicKey
-    poolCreator: PublicKey
-    config: PublicKey
-    baseMint: PublicKey
+    payer: TransactionSigner
+    poolCreator: TransactionSigner
+    config: Address
+    baseMint: TransactionSigner
     /** @deprecated The SDK derives the quote mint's token badge when the mint needs one, and throws if this is a different address. */
-    tokenBadge?: PublicKey
+    tokenBadge?: Address
 }
 
 export type CreatePoolWithTransferHookParams = CreatePoolParams & {
     /** Defaults to the config's transfer hook program; a different program throws. */
-    transferHookProgram?: PublicKey
+    transferHookProgram?: Address
 }
 
 export type CreateConfigAndPoolParams = CreateConfigParams & {
@@ -493,16 +483,16 @@ export type CreatePoolBaseParams = {
     name: string
     symbol: string
     uri: string
-    poolCreator: PublicKey
-    baseMint: PublicKey
+    poolCreator: TransactionSigner
+    baseMint: TransactionSigner
 }
 
 export type FirstBuyParams = {
-    buyer: PublicKey
-    receiver?: PublicKey
-    buyAmount: BN
-    minimumAmountOut: BN
-    referralTokenAccount: PublicKey | null
+    buyer: TransactionSigner
+    receiver?: Address
+    buyAmount: bigint
+    minimumAmountOut: bigint
+    referralTokenAccount: Address | null
 }
 
 export type TransferHookRemainingAccounts = {
@@ -514,60 +504,60 @@ export type FirstBuyWithTransferHookParams = FirstBuyParams &
     TransferHookRemainingAccounts
 
 export type PartnerFirstBuyParams = {
-    partner: PublicKey
-    receiver: PublicKey
-    buyAmount: BN
-    minimumAmountOut: BN
-    referralTokenAccount: PublicKey | null
+    partner: TransactionSigner
+    receiver: Address
+    buyAmount: bigint
+    minimumAmountOut: bigint
+    referralTokenAccount: Address | null
 }
 
 export type PartnerFirstBuyWithTransferHookParams = PartnerFirstBuyParams &
     TransferHookRemainingAccounts
 
 export type CreatorFirstBuyParams = {
-    creator: PublicKey
-    receiver: PublicKey
-    buyAmount: BN
-    minimumAmountOut: BN
-    referralTokenAccount: PublicKey | null
+    creator: TransactionSigner
+    receiver: Address
+    buyAmount: bigint
+    minimumAmountOut: bigint
+    referralTokenAccount: Address | null
 }
 
 export type CreatorFirstBuyWithTransferHookParams = CreatorFirstBuyParams &
     TransferHookRemainingAccounts
 
 export type SwapParams = {
-    owner: PublicKey
-    pool: PublicKey
-    amountIn: BN
-    minimumAmountOut: BN
+    owner: TransactionSigner
+    pool: Address
+    amountIn: bigint
+    minimumAmountOut: bigint
     swapBaseForQuote: boolean
-    referralTokenAccount: PublicKey | null
+    referralTokenAccount: Address | null
     /** Pays for token account creation; owner signs the swap itself. */
-    payer?: PublicKey
+    payer?: TransactionSigner
 }
 
 export type Swap2Params = {
-    owner: PublicKey
-    pool: PublicKey
+    owner: TransactionSigner
+    pool: Address
     swapBaseForQuote: boolean
-    referralTokenAccount: PublicKey | null
+    referralTokenAccount: Address | null
     /** Pays for token account creation; owner signs the swap itself. */
-    payer?: PublicKey
+    payer?: TransactionSigner
 } & (
     | {
           swapMode: SwapMode.ExactIn
-          amountIn: BN
-          minimumAmountOut: BN
+          amountIn: bigint
+          minimumAmountOut: bigint
       }
     | {
           swapMode: SwapMode.PartialFill
-          amountIn: BN
-          minimumAmountOut: BN
+          amountIn: bigint
+          minimumAmountOut: bigint
       }
     | {
           swapMode: SwapMode.ExactOut
-          amountOut: BN
-          maximumAmountIn: BN
+          amountOut: bigint
+          maximumAmountIn: bigint
       }
 )
 
@@ -575,18 +565,18 @@ export type SwapQuoteParams = {
     virtualPool: VirtualPool
     config: PoolConfig
     swapBaseForQuote: boolean
-    amountIn: BN
+    amountIn: bigint
     slippageBps?: number
     hasReferral?: boolean
     /** True only for the pool's first swap when bundled with initialize_pool, such as the partner's buy in a partner-and-creator first buy. */
     eligibleForFirstSwapWithMinFee?: boolean
-    currentPoint: BN
+    currentPoint: bigint
 } & QuoteTransferFees
 
 export type QuoteTransferFees = {
-    currentEpoch?: number
-    baseMint?: Mint
-    quoteMint?: Mint
+    currentEpoch?: bigint
+    baseMint?: Account<Mint>
+    quoteMint?: Account<Mint>
     baseTransferFeeBasisPoints?: number
 }
 
@@ -597,20 +587,20 @@ export type SwapQuote2Params = {
     hasReferral?: boolean
     /** True only for the pool's first swap when bundled with initialize_pool, such as the partner's buy in a partner-and-creator first buy. */
     eligibleForFirstSwapWithMinFee?: boolean
-    currentPoint: BN
+    currentPoint: bigint
     slippageBps?: number
 } & (
     | {
           swapMode: SwapMode.ExactIn
-          amountIn: BN
+          amountIn: bigint
       }
     | {
           swapMode: SwapMode.PartialFill
-          amountIn: BN
+          amountIn: bigint
       }
     | {
           swapMode: SwapMode.ExactOut
-          amountOut: BN
+          amountOut: bigint
       }
 ) &
     QuoteTransferFees
@@ -620,131 +610,132 @@ export type SimulatedQuoteBaseParams = {
     swapBaseForQuote: boolean
     slippageBps?: number
     hasReferral?: boolean
-    currentPoint?: BN
+    currentPoint?: bigint
     eligibleForFirstSwapWithMinFee?: boolean
     /** Must match the stored flag when `config` is a decoded PoolConfig. */
     quoteTokenFlag?: number
 } & QuoteTransferFees
 
 export type SimulatedQuoteFromInputAmountParams = SimulatedQuoteBaseParams & {
-    amountIn: BN
+    amountIn: bigint
     swapMode?: SwapMode.ExactIn | SwapMode.PartialFill
 }
 
 export type SimulatedQuoteFromOutputAmountParams = SimulatedQuoteBaseParams & {
-    amountOut: BN
+    amountOut: bigint
 }
 
 export type MigrateToDammV1Params = {
-    payer: PublicKey
-    pool: PublicKey
+    payer: TransactionSigner
+    pool: Address
     /** Defaults to the config for the pool config's migrationFeeOption. */
-    dammConfig?: PublicKey
+    dammConfig?: Address
 }
 
 export type MigrateToDammV2Params = MigrateToDammV1Params
 
 export type MigrateToDammV2Response = {
-    transaction: Transaction
-    firstPositionNftKeypair: Keypair
-    secondPositionNftKeypair: Keypair
+    instructions: Instruction[]
+    firstPositionNftKeypair: KeyPairSigner
+    secondPositionNftKeypair: KeyPairSigner
 }
 
 export type DammLpTokenParams = {
-    payer: PublicKey
-    pool: PublicKey
+    payer: TransactionSigner
+    pool: Address
     /** Defaults to the config for the pool config's migrationFeeOption. */
-    dammConfig?: PublicKey
+    dammConfig?: Address
     isPartner: boolean
 }
 
 export type CreateLockerParams = {
-    payer: PublicKey
-    pool: PublicKey
+    payer: TransactionSigner
+    pool: Address
 }
 
 export type ClaimPartnerTradingFeeParams = {
-    feeClaimer: PublicKey
-    payer: PublicKey
-    pool: PublicKey
-    maxBaseAmount: BN
-    maxQuoteAmount: BN
-    receiver?: PublicKey
+    feeClaimer: TransactionSigner
+    payer: TransactionSigner
+    pool: Address
+    maxBaseAmount: bigint
+    maxQuoteAmount: bigint
+    receiver?: Address
 }
 
 export type ClaimPartnerTradingFeeToReceiverParams = {
-    feeClaimer: PublicKey
-    payer: PublicKey
-    pool: PublicKey
-    maxBaseAmount: BN
-    maxQuoteAmount: BN
-    receiver: PublicKey
+    feeClaimer: TransactionSigner
+    payer: TransactionSigner
+    pool: Address
+    maxBaseAmount: bigint
+    maxQuoteAmount: bigint
+    receiver: Address
 }
 
 export type ClaimCreatorTradingFeeParams = {
-    creator: PublicKey
-    payer: PublicKey
-    pool: PublicKey
-    maxBaseAmount: BN
-    maxQuoteAmount: BN
-    receiver?: PublicKey
+    creator: TransactionSigner
+    payer: TransactionSigner
+    pool: Address
+    maxBaseAmount: bigint
+    maxQuoteAmount: bigint
+    receiver?: Address
 }
 
 export type ClaimCreatorTradingFeeToReceiverParams = {
-    creator: PublicKey
-    payer: PublicKey
-    pool: PublicKey
-    maxBaseAmount: BN
-    maxQuoteAmount: BN
-    receiver: PublicKey
+    creator: TransactionSigner
+    payer: TransactionSigner
+    pool: Address
+    maxBaseAmount: bigint
+    maxQuoteAmount: bigint
+    receiver: Address
 }
 
 export type PartnerWithdrawSurplusParams = {
-    feeClaimer: PublicKey
-    pool: PublicKey
+    feeClaimer: TransactionSigner
+    pool: Address
 }
 
 export type CreatorWithdrawSurplusParams = {
-    creator: PublicKey
-    pool: PublicKey
+    creator: TransactionSigner
+    pool: Address
 }
 
 export type WithdrawLeftoverParams = {
-    payer: PublicKey
-    pool: PublicKey
+    payer: TransactionSigner
+    pool: Address
 }
 
 export type CreateVirtualPoolMetadataParams = {
-    virtualPool: PublicKey
+    virtualPool: Address
     name: string
     website: string
     logo: string
-    creator: PublicKey
-    payer: PublicKey
+    creator: TransactionSigner
+    payer: TransactionSigner
 }
 
 export type CreatePartnerMetadataParams = {
     name: string
     website: string
     logo: string
-    feeClaimer: PublicKey
-    payer: PublicKey
+    feeClaimer: TransactionSigner
+    payer: TransactionSigner
 }
 
 export type TransferPoolCreatorParams = {
-    pool: PublicKey
-    creator: PublicKey
-    newCreator: PublicKey
+    pool: Address
+    creator: TransactionSigner
+    newCreator: Address
 }
 
 export type WithdrawMigrationFeeParams = {
-    pool: PublicKey
-    sender: PublicKey // sender is creator or partner
+    pool: Address
+    sender: TransactionSigner // sender is creator or partner
 }
 
 export type ClaimPartnerPoolCreationFeeParams = {
-    pool: PublicKey
-    feeReceiver: PublicKey
+    pool: Address
+    feeClaimer: TransactionSigner
+    feeReceiver: Address
 }
 
 export type MigratedPoolFeeResult = {
@@ -760,19 +751,19 @@ export type MigratedPoolFeeResult = {
 }
 
 export interface BaseFeeHandler {
-    getMinBaseFeeNumerator(): BN
+    getMinBaseFeeNumerator(): bigint
     getBaseFeeNumeratorFromIncludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN,
+        currentPoint: bigint,
+        activationPoint: bigint,
         tradeDirection: TradeDirection,
-        includedFeeAmount: BN
-    ): BN
+        includedFeeAmount: bigint
+    ): bigint
     getBaseFeeNumeratorFromExcludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN,
+        currentPoint: bigint,
+        activationPoint: bigint,
         tradeDirection: TradeDirection,
-        excludedFeeAmount: BN
-    ): BN
+        excludedFeeAmount: bigint
+    ): bigint
 }
 
 export interface FeeMode {
@@ -782,34 +773,34 @@ export interface FeeMode {
 }
 
 export interface SwapQuoteResult extends SwapResult {
-    minimumAmountOut: BN
-    includedTransferFeeAmountIn: BN
-    excludedTransferFeeAmountOut: BN
+    minimumAmountOut: bigint
+    includedTransferFeeAmountIn: bigint
+    excludedTransferFeeAmountOut: bigint
 }
 
 export interface SwapQuote2Result extends SwapResult2 {
-    minimumAmountOut?: BN
-    maximumAmountIn?: BN
-    includedTransferFeeAmountIn: BN
-    excludedTransferFeeAmountOut: BN
+    minimumAmountOut?: bigint
+    maximumAmountIn?: bigint
+    includedTransferFeeAmountIn: bigint
+    excludedTransferFeeAmountOut: bigint
 }
 
 export interface FeeOnAmountResult {
-    amount: BN
-    protocolFee: BN
-    tradingFee: BN
-    referralFee: BN
+    amount: bigint
+    protocolFee: bigint
+    tradingFee: bigint
+    referralFee: bigint
 }
 
 export interface PrepareSwapParams {
-    inputMint: PublicKey
-    outputMint: PublicKey
-    inputTokenProgram: PublicKey
-    outputTokenProgram: PublicKey
+    inputMint: Address
+    outputMint: Address
+    inputTokenProgram: Address
+    outputTokenProgram: Address
 }
 
 export interface SwapAmount {
-    outputAmount: BN
-    nextSqrtPrice: BN
-    amountLeft: BN
+    outputAmount: bigint
+    nextSqrtPrice: bigint
+    amountLeft: bigint
 }

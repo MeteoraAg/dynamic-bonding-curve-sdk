@@ -1,13 +1,31 @@
 import {
-    AccountMeta,
-    Commitment,
-    Connection,
-    PublicKey,
-    SystemProgram,
-    Transaction,
-    TransactionInstruction,
-} from '@solana/web3.js'
+    createAddressWithSeed,
+    fetchEncodedAccount,
+    unwrapOption,
+    type Account,
+    type AccountMeta,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
 import {
+    getAllocateWithSeedInstruction,
+    getTransferSolInstruction,
+    SYSTEM_PROGRAM_ADDRESS,
+} from '@solana-program/system'
+import {
+    decodeMint,
+    fetchMaybeMint,
+    getCloseAccountInstruction,
+    getInitializeAccount3Instruction,
+    getTokenSize,
+    resolveExtraAccountMetasForExecute,
+    TOKEN_2022_PROGRAM_ADDRESS,
+    TOKEN_PROGRAM_ADDRESS,
+    type Mint,
+} from '@solana-program/token-2022'
+import {
+    deriveDbcEventAuthority,
     deriveDbcPoolAddress,
     deriveDbcPoolAuthority,
     deriveDbcTokenVaultAddress,
@@ -22,11 +40,22 @@ import {
     isNativeSol,
     validateConfigParameters,
     validateTransferHookProgramExecutable,
+    withRemainingAccounts,
+    type DbcRpc,
 } from '../helpers'
-import type { Program } from '@coral-xyz/anchor'
-import type { DynamicBondingCurve as DynamicBondingCurveIDL } from '../idl/dynamic-bonding-curve/idl'
 import {
     AccountsType,
+    getCreateConfig2Instruction,
+    getCreateConfigInstruction,
+    getCreateConfigWithTransferHookInstruction,
+    getInitializeVirtualPoolWithSplTokenInstruction,
+    getInitializeVirtualPoolWithToken2022Instruction,
+    getInitializeVirtualPoolWithToken2022TransferHookInstruction,
+    getSwap2WithTransferHookInstruction,
+    getSwapInstruction,
+    getWithdrawMigrationFeeInstruction,
+} from '../generated/dynamic-bonding-curve'
+import {
     ConfigParameters,
     CreatePoolParams,
     FirstBuyParams,
@@ -39,29 +68,16 @@ import {
     TransferHookAccountsInfo,
     VirtualPool,
 } from '../types'
-import { METAPLEX_PROGRAM_ID } from '../constants'
 import {
-    ACCOUNT_SIZE,
-    addExtraAccountMetasForExecute,
-    createCloseAccountInstruction,
-    createInitializeAccount3Instruction,
-    createTransferCheckedInstruction,
-    getMinimumBalanceForRentExemptAccount,
-    getTransferHook,
+    DEFAULT_ADDRESS,
+    DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+    METAPLEX_PROGRAM_ID,
     NATIVE_MINT,
-    TOKEN_2022_PROGRAM_ID,
-    TOKEN_PROGRAM_ID,
-    unpackMint,
-    type Mint,
-} from '@solana/spl-token'
+} from '../constants'
 import { getEpochTransferFee } from '../math/transferFee'
 import type { DbcClientContext } from '../client'
 import { StateService } from './state'
 import { prepareSwapAccounts } from '../helpers/swap'
-
-// a transfer_checked instruction's keys are source, mint, destination,
-// authority, then the transfer hook's extra accounts
-const TRANSFER_CHECKED_FIXED_ACCOUNTS = 4
 
 const WITHDRAW_MIGRATION_FEE_FLAG = { partner: 0, creator: 1 } as const
 
@@ -69,72 +85,83 @@ const WITHDRAW_MIGRATION_FEE_FLAG = { partner: 0, creator: 1 } as const
 // opens and closes in the same transaction
 const CLAIM_WSOL_SEED = 'dbc-claim-wsol'
 
-type ClaimTradingFeeAccounts = {
-    poolAuthority: PublicKey
-    pool: PublicKey
-    tokenAAccount: PublicKey
-    tokenBAccount: PublicKey
-    baseVault: PublicKey
-    quoteVault: PublicKey
-    baseMint: PublicKey
-    quoteMint: PublicKey
-    tokenBaseProgram: PublicKey
-    tokenQuoteProgram: PublicKey
+type ProgramAccounts = {
+    poolAuthority: Address
+    eventAuthority: Address
+    program: Address
+}
+
+type ClaimTradingFeeAccounts = ProgramAccounts & {
+    pool: Address
+    tokenAAccount: Address
+    tokenBAccount: Address
+    baseVault: Address
+    quoteVault: Address
+    baseMint: Address
+    quoteMint: Address
+    tokenBaseProgram: Address
+    tokenQuoteProgram: Address
 }
 
 type QuoteMint = {
-    mint: Mint
-    tokenProgram: PublicKey
-    currentEpoch: number
+    mint: Account<Mint>
+    tokenProgram: Address
+    currentEpoch: bigint
     /** The token badge the program's instructions need, if the mint has one. */
-    tokenBadge?: PublicKey
+    tokenBadge?: Address
 }
 
 type CreateConfigBuildParams = {
     configParam: ConfigParameters
-    config: PublicKey
-    feeClaimer: PublicKey
-    leftoverReceiver: PublicKey
-    payer: PublicKey
-    quoteMint: PublicKey
-    tokenBadge?: PublicKey
+    config: TransactionSigner
+    feeClaimer: Address
+    leftoverReceiver: Address
+    payer: TransactionSigner
+    quoteMint: Address
+    tokenBadge?: Address
 }
 
-/** A config transaction and the quote mint it resolved, for the pool transaction that follows. */
-type CreateConfigBuild = { transaction: Transaction; quote: QuoteMint }
-
-type AccountsTypeValue = (typeof AccountsType)[keyof typeof AccountsType]
+/** A config's instructions and the quote mint it resolved, for the pool instructions that follow. */
+type CreateConfigBuild = { instructions: Instruction[]; quote: QuoteMint }
 
 export type TransferHookTransfer = {
-    accountsType: AccountsTypeValue
-    source: PublicKey
-    destination: PublicKey
-    authority: PublicKey
+    accountsType: AccountsType
+    source: Address
+    destination: Address
+    authority: Address
 }
 
 export class DynamicBondingCurveProgram {
-    program: Program<DynamicBondingCurveIDL>
-    protected connection: Connection
-    protected poolAuthority: PublicKey
-    protected commitment: Commitment
+    protected rpc: DbcRpc
     protected state: StateService
+    private derivedProgramAccounts?: Promise<ProgramAccounts>
 
     constructor(client: DbcClientContext) {
         this.state = client.state
-        this.program = client.program
-        this.connection = client.connection
-        this.poolAuthority = deriveDbcPoolAuthority()
-        this.commitment = client.commitment
+        this.rpc = client.rpc
     }
 
-    protected async getPoolWithConfig(pool: PublicKey | string): Promise<{
+    /** The accounts every instruction takes that depend only on the program, derived once. */
+    protected programAccounts(): Promise<ProgramAccounts> {
+        this.derivedProgramAccounts ??= Promise.all([
+            deriveDbcPoolAuthority(),
+            deriveDbcEventAuthority(),
+        ]).then(([poolAuthority, eventAuthority]) => ({
+            poolAuthority,
+            eventAuthority,
+            program: DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+        }))
+        return this.derivedProgramAccounts
+    }
+
+    protected async getPoolWithConfig(pool: Address): Promise<{
         virtualPool: VirtualPool
         poolConfigState: PoolConfig
         isTransferHookPool: boolean
     }> {
         const found = await this.state.getPoolWithKind(pool)
         if (!found) {
-            throw new Error(`Pool not found: ${pool.toString()}`)
+            throw new Error(`Pool not found: ${pool}`)
         }
         const { virtualPool, isTransferHookPool } = found
 
@@ -143,7 +170,7 @@ export class DynamicBondingCurveProgram {
         )
         if (!poolConfigState) {
             throw new Error(
-                `Pool config not found: ${virtualPool.poolState.config.toBase58()}`
+                `Pool config not found: ${virtualPool.poolState.config}`
             )
         }
 
@@ -152,9 +179,9 @@ export class DynamicBondingCurveProgram {
 
     protected prepareSwapParams(
         swapBaseForQuote: boolean,
-        virtualPoolState: { baseMint: PublicKey },
+        virtualPoolState: { baseMint: Address },
         poolConfigState: {
-            quoteMint: PublicKey
+            quoteMint: Address
             quoteTokenFlag: TokenType
             tokenType: TokenType
         }
@@ -176,21 +203,21 @@ export class DynamicBondingCurveProgram {
         }
     }
 
-    private async getQuoteMintState(quoteMint: PublicKey): Promise<{
-        mint: Mint
-        tokenProgram: PublicKey
-        currentEpoch: number
+    private async getQuoteMintState(quoteMint: Address): Promise<{
+        mint: Account<Mint>
+        tokenProgram: Address
+        currentEpoch: bigint
     }> {
-        const [accountInfo, { epoch }] = await Promise.all([
-            this.connection.getAccountInfo(quoteMint, this.commitment),
-            this.connection.getEpochInfo(this.commitment),
+        const [mint, { epoch }] = await Promise.all([
+            fetchMaybeMint(this.rpc, quoteMint),
+            this.rpc.getEpochInfo().send(),
         ])
-        if (!accountInfo) {
-            throw new Error(`Quote mint not found: ${quoteMint.toBase58()}`)
+        if (!mint.exists) {
+            throw new Error(`Quote mint not found: ${quoteMint}`)
         }
         return {
-            mint: unpackMint(quoteMint, accountInfo, accountInfo.owner),
-            tokenProgram: accountInfo.owner,
+            mint,
+            tokenProgram: mint.programAddress,
             currentEpoch: epoch,
         }
     }
@@ -201,11 +228,11 @@ export class DynamicBondingCurveProgram {
      * Mirrors the program's get_mint_score.
      */
     private async resolveQuoteMintTokenBadge(
-        quoteMint: Mint,
-        currentEpoch: number,
-        tokenBadge?: PublicKey,
+        quoteMint: Account<Mint>,
+        currentEpoch: bigint,
+        tokenBadge?: Address,
         allowQuoteTransferFee = true
-    ): Promise<PublicKey | undefined> {
+    ): Promise<Address | undefined> {
         if (isSupportedQuoteMint(quoteMint, currentEpoch)) {
             return tokenBadge
         }
@@ -215,26 +242,29 @@ export class DynamicBondingCurveProgram {
             hasTransferFeeOrConfigAuthority(quoteMint, currentEpoch)
         ) {
             throw new Error(
-                `Quote mint ${quoteMint.address.toBase58()} has a non-zero transfer fee or a live transfer fee config authority`
+                `Quote mint ${quoteMint.address} has a non-zero transfer fee or a live transfer fee config authority`
             )
         }
 
-        const expectedTokenBadge = deriveTokenBadgeAddress(quoteMint.address)
-        if (tokenBadge && !tokenBadge.equals(expectedTokenBadge)) {
+        const expectedTokenBadge = await deriveTokenBadgeAddress(
+            quoteMint.address
+        )
+        if (tokenBadge && tokenBadge !== expectedTokenBadge) {
             throw new Error(
-                `Invalid token badge for quote mint ${quoteMint.address.toBase58()}`
+                `Invalid token badge for quote mint ${quoteMint.address}`
             )
         }
-        const tokenBadgeAccount = await this.connection.getAccountInfo(
-            expectedTokenBadge,
-            this.commitment
+        const tokenBadgeAccount = await fetchEncodedAccount(
+            this.rpc,
+            expectedTokenBadge
         )
         if (
-            !tokenBadgeAccount ||
-            !tokenBadgeAccount.owner.equals(this.program.programId)
+            !tokenBadgeAccount.exists ||
+            tokenBadgeAccount.programAddress !==
+                DYNAMIC_BONDING_CURVE_PROGRAM_ID
         ) {
             throw new Error(
-                `Quote mint ${quoteMint.address.toBase58()} requires an initialized token badge`
+                `Quote mint ${quoteMint.address} requires an initialized token badge`
             )
         }
         return expectedTokenBadge
@@ -242,7 +272,7 @@ export class DynamicBondingCurveProgram {
 
     private async withTokenBadge(
         state: Omit<QuoteMint, 'tokenBadge'>,
-        tokenBadge?: PublicKey,
+        tokenBadge?: Address,
         allowQuoteTransferFee = true
     ): Promise<QuoteMint> {
         return {
@@ -258,8 +288,8 @@ export class DynamicBondingCurveProgram {
 
     /** The quote mint's state and token badge, fetched once for a whole transaction build. */
     protected async resolveQuoteMint(
-        quoteMint: PublicKey,
-        tokenBadge?: PublicKey,
+        quoteMint: Address,
+        tokenBadge?: Address,
         allowQuoteTransferFee = true
     ): Promise<QuoteMint> {
         return this.withTokenBadge(
@@ -269,7 +299,7 @@ export class DynamicBondingCurveProgram {
         )
     }
 
-    protected async buildCreateConfigTx(
+    protected async buildCreateConfig(
         params: CreateConfigBuildParams
     ): Promise<CreateConfigBuild> {
         const { configParam, config, feeClaimer, leftoverReceiver, payer } =
@@ -286,21 +316,28 @@ export class DynamicBondingCurveProgram {
         }
         const quote = await this.withTokenBadge(state, params.tokenBadge)
 
-        const transaction = await this.program.methods
-            .createConfig(configParam)
-            .accountsPartial({
-                config,
-                feeClaimer,
-                leftoverReceiver,
-                quoteMint: quote.mint.address,
-                payer,
-            })
-            .remainingAccounts(getTokenBadgeRemainingAccounts(quote.tokenBadge))
-            .transaction()
-        return { transaction, quote }
+        const instruction = getCreateConfigInstruction({
+            ...(await this.programAccounts()),
+            config,
+            feeClaimer,
+            leftoverReceiver,
+            quoteMint: quote.mint.address,
+            payer,
+            systemProgram: SYSTEM_PROGRAM_ADDRESS,
+            configParameters: configParam,
+        })
+        return {
+            instructions: [
+                withRemainingAccounts(
+                    instruction,
+                    getTokenBadgeRemainingAccounts(quote.tokenBadge)
+                ),
+            ],
+            quote,
+        }
     }
 
-    protected async buildCreateConfig2Tx(
+    protected async buildCreateConfig2(
         params: CreateConfigBuildParams & {
             transferFeeParameters: TransferFeeParameters | null
         }
@@ -331,22 +368,30 @@ export class DynamicBondingCurveProgram {
         )
         const quote = await this.withTokenBadge(state, params.tokenBadge)
 
-        const transaction = await this.program.methods
-            .createConfig2(configParam, transferFeeParameters)
-            .accountsPartial({
-                config,
-                feeClaimer,
-                leftoverReceiver,
-                quoteMint: quote.mint.address,
-                payer,
-            })
-            .remainingAccounts(getTokenBadgeRemainingAccounts(quote.tokenBadge))
-            .transaction()
-        return { transaction, quote }
+        const instruction = getCreateConfig2Instruction({
+            ...(await this.programAccounts()),
+            config,
+            feeClaimer,
+            leftoverReceiver,
+            quoteMint: quote.mint.address,
+            payer,
+            systemProgram: SYSTEM_PROGRAM_ADDRESS,
+            configParameters: configParam,
+            transferFeeParameters,
+        })
+        return {
+            instructions: [
+                withRemainingAccounts(
+                    instruction,
+                    getTokenBadgeRemainingAccounts(quote.tokenBadge)
+                ),
+            ],
+            quote,
+        }
     }
 
-    protected async buildCreateConfigWithTransferHookTx(
-        params: CreateConfigBuildParams & { transferHookProgram: PublicKey }
+    protected async buildCreateConfigWithTransferHook(
+        params: CreateConfigBuildParams & { transferHookProgram: Address }
     ): Promise<CreateConfigBuild> {
         const {
             configParam,
@@ -368,117 +413,144 @@ export class DynamicBondingCurveProgram {
         }
         if (
             !(await validateTransferHookProgramExecutable(
-                this.connection,
+                this.rpc,
                 transferHookProgram
             ))
         ) {
             throw new Error(
-                `Transfer hook program ${transferHookProgram.toBase58()} is not an executable account`
+                `Transfer hook program ${transferHookProgram} is not an executable account`
             )
         }
         const quote = await this.withTokenBadge(state, params.tokenBadge)
 
-        const transaction = await this.program.methods
-            .createConfigWithTransferHook(configParam)
-            .accountsPartial({
-                config,
-                feeClaimer,
-                leftoverReceiver,
-                quoteMint: quote.mint.address,
-                transferHookProgram,
-                payer,
-            })
-            .remainingAccounts(getTokenBadgeRemainingAccounts(quote.tokenBadge))
-            .transaction()
-        return { transaction, quote }
+        const instruction = getCreateConfigWithTransferHookInstruction({
+            ...(await this.programAccounts()),
+            config,
+            feeClaimer,
+            leftoverReceiver,
+            quoteMint: quote.mint.address,
+            transferHookProgram,
+            payer,
+            systemProgram: SYSTEM_PROGRAM_ADDRESS,
+            configParameters: configParam,
+        })
+        return {
+            instructions: [
+                withRemainingAccounts(
+                    instruction,
+                    getTokenBadgeRemainingAccounts(quote.tokenBadge)
+                ),
+            ],
+            quote,
+        }
     }
 
-    protected async buildCreatePoolTx(
+    protected async buildCreatePool(
         createPoolParam: CreatePoolParams,
         tokenType: TokenType,
         quote: QuoteMint
-    ): Promise<Transaction> {
+    ): Promise<Instruction[]> {
         const { baseMint, name, symbol, uri, poolCreator, config, payer } =
             createPoolParam
 
         const quoteMint = quote.mint.address
-        const pool = deriveDbcPoolAddress(quoteMint, baseMint, config)
+        const [programAccounts, pool] = await Promise.all([
+            this.programAccounts(),
+            deriveDbcPoolAddress(quoteMint, baseMint.address, config),
+        ])
+        const [baseVault, quoteVault] = await Promise.all([
+            deriveDbcTokenVaultAddress(pool, baseMint.address),
+            deriveDbcTokenVaultAddress(pool, quoteMint),
+        ])
         const accounts = {
+            ...programAccounts,
             pool,
             config,
             payer,
             creator: poolCreator,
             baseMint,
-            baseVault: deriveDbcTokenVaultAddress(pool, baseMint),
-            quoteVault: deriveDbcTokenVaultAddress(pool, quoteMint),
+            baseVault,
+            quoteVault,
             quoteMint,
             tokenQuoteProgram: quote.tokenProgram,
-            poolAuthority: this.poolAuthority,
+            systemProgram: SYSTEM_PROGRAM_ADDRESS,
         }
         const badgeAccounts = getTokenBadgeRemainingAccounts(quote.tokenBadge)
 
         if (tokenType === TokenType.SPLToken) {
-            return this.program.methods
-                .initializeVirtualPoolWithSplToken({ name, symbol, uri })
-                .accountsPartial({
-                    ...accounts,
-                    mintMetadata: deriveMintMetadata(baseMint),
-                    metadataProgram: METAPLEX_PROGRAM_ID,
-                    tokenProgram: TOKEN_PROGRAM_ID,
-                })
-                .remainingAccounts(badgeAccounts)
-                .transaction()
+            return [
+                withRemainingAccounts(
+                    getInitializeVirtualPoolWithSplTokenInstruction({
+                        ...accounts,
+                        mintMetadata: await deriveMintMetadata(
+                            baseMint.address
+                        ),
+                        metadataProgram: METAPLEX_PROGRAM_ID,
+                        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+                        params: { name, symbol, uri },
+                    }),
+                    badgeAccounts
+                ),
+            ]
         }
-        return this.program.methods
-            .initializeVirtualPoolWithToken2022({ name, symbol, uri })
-            .accountsPartial({
-                ...accounts,
-                tokenProgram: TOKEN_2022_PROGRAM_ID,
-            })
-            .remainingAccounts(badgeAccounts)
-            .transaction()
+        return [
+            withRemainingAccounts(
+                getInitializeVirtualPoolWithToken2022Instruction({
+                    ...accounts,
+                    tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+                    params: { name, symbol, uri },
+                }),
+                badgeAccounts
+            ),
+        ]
     }
 
-    protected async buildCreatePoolWithTransferHookTx(
+    protected async buildCreatePoolWithTransferHook(
         createPoolParam: CreatePoolParams,
-        transferHookProgram: PublicKey,
+        transferHookProgram: Address,
         quote: QuoteMint
-    ): Promise<Transaction> {
+    ): Promise<Instruction[]> {
         const { baseMint, name, symbol, uri, poolCreator, config, payer } =
             createPoolParam
 
         const quoteMint = quote.mint.address
-        const pool = deriveDbcPoolAddress(quoteMint, baseMint, config)
+        const [programAccounts, pool] = await Promise.all([
+            this.programAccounts(),
+            deriveDbcPoolAddress(quoteMint, baseMint.address, config),
+        ])
+        const [baseVault, quoteVault] = await Promise.all([
+            deriveDbcTokenVaultAddress(pool, baseMint.address),
+            deriveDbcTokenVaultAddress(pool, quoteMint),
+        ])
 
-        return this.program.methods
-            .initializeVirtualPoolWithToken2022TransferHook({
-                name,
-                symbol,
-                uri,
-            })
-            .accountsPartial({
-                pool,
-                config,
-                payer,
-                creator: poolCreator,
-                baseMint,
-                baseVault: deriveDbcTokenVaultAddress(pool, baseMint),
-                quoteVault: deriveDbcTokenVaultAddress(pool, quoteMint),
-                quoteMint,
-                transferHookProgram,
-                tokenQuoteProgram: quote.tokenProgram,
-                poolAuthority: this.poolAuthority,
-                tokenProgram: TOKEN_2022_PROGRAM_ID,
-            })
-            .remainingAccounts(getTokenBadgeRemainingAccounts(quote.tokenBadge))
-            .transaction()
+        return [
+            withRemainingAccounts(
+                getInitializeVirtualPoolWithToken2022TransferHookInstruction({
+                    ...programAccounts,
+                    pool,
+                    config,
+                    payer,
+                    creator: poolCreator,
+                    baseMint,
+                    baseVault,
+                    quoteVault,
+                    quoteMint,
+                    transferHookProgram,
+                    tokenQuoteProgram: quote.tokenProgram,
+                    tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                    params: { name, symbol, uri },
+                }),
+                getTokenBadgeRemainingAccounts(quote.tokenBadge)
+            ),
+        ]
     }
 
     /** Accounts and SOL handling shared by the first-buy swap builders. */
     private async prepareFirstBuy(
         firstBuyParam: FirstBuyParams,
-        baseMint: PublicKey,
-        config: PublicKey,
+        baseMint: Address,
+        config: Address,
         tokenType: TokenType,
         quote: QuoteMint,
         enableFirstSwapWithMinFee: boolean
@@ -488,34 +560,41 @@ export class DynamicBondingCurveProgram {
         const quoteMint = quote.mint.address
         const inputTokenProgram = quote.tokenProgram
         const outputTokenProgram = getTokenProgram(tokenType)
-        const pool = deriveDbcPoolAddress(quoteMint, baseMint, config)
-        const swapAccounts = await prepareSwapAccounts({
-            connection: this.connection,
-            commitment: this.commitment,
-            payer: buyer,
-            inputOwner: buyer,
-            outputOwner: receiver ?? buyer,
-            unwrapAuthority: buyer,
-            inputMint: quoteMint,
-            outputMint: baseMint,
-            inputTokenProgram,
-            outputTokenProgram,
-            wrapAmount: buyAmount,
-            // a pool created in this transaction has no rate limiter window to check
-            includeInstructionSysvar: enableFirstSwapWithMinFee,
-        })
+        const [programAccounts, pool] = await Promise.all([
+            this.programAccounts(),
+            deriveDbcPoolAddress(quoteMint, baseMint, config),
+        ])
+        const [baseVault, quoteVault, swapAccounts] = await Promise.all([
+            deriveDbcTokenVaultAddress(pool, baseMint),
+            deriveDbcTokenVaultAddress(pool, quoteMint),
+            prepareSwapAccounts({
+                rpc: this.rpc,
+                payer: buyer,
+                inputOwner: buyer,
+                outputOwner: receiver ?? buyer.address,
+                unwrapAuthority: buyer,
+                inputMint: quoteMint,
+                outputMint: baseMint,
+                inputTokenProgram,
+                outputTokenProgram,
+                wrapAmount: buyAmount,
+                // a pool created in this transaction has no rate limiter window to check
+                includeInstructionSysvar: enableFirstSwapWithMinFee,
+            }),
+        ])
 
         return {
             ...swapAccounts,
             accounts: {
+                ...programAccounts,
                 baseMint,
                 quoteMint,
                 pool,
-                baseVault: deriveDbcTokenVaultAddress(pool, baseMint),
-                quoteVault: deriveDbcTokenVaultAddress(pool, quoteMint),
+                baseVault,
+                quoteVault,
                 config,
-                poolAuthority: this.poolAuthority,
-                referralTokenAccount: firstBuyParam.referralTokenAccount,
+                referralTokenAccount:
+                    firstBuyParam.referralTokenAccount ?? undefined,
                 inputTokenAccount: swapAccounts.inputTokenAccount,
                 outputTokenAccount: swapAccounts.outputTokenAccount,
                 payer: buyer,
@@ -525,14 +604,14 @@ export class DynamicBondingCurveProgram {
         }
     }
 
-    protected async buildSwapBuyTx(
+    protected async buildSwapBuy(
         firstBuyParam: FirstBuyParams,
-        baseMint: PublicKey,
-        config: PublicKey,
+        baseMint: Address,
+        config: Address,
         tokenType: TokenType,
         quote: QuoteMint,
         enableFirstSwapWithMinFee: boolean
-    ): Promise<Transaction> {
+    ): Promise<Instruction[]> {
         const {
             accounts,
             preInstructions,
@@ -547,25 +626,29 @@ export class DynamicBondingCurveProgram {
             enableFirstSwapWithMinFee
         )
 
-        return this.program.methods
-            .swap({
-                amountIn: firstBuyParam.buyAmount,
-                minimumAmountOut: firstBuyParam.minimumAmountOut,
-            })
-            .accountsPartial(accounts)
-            .remainingAccounts(remainingAccounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return [
+            ...preInstructions,
+            withRemainingAccounts(
+                getSwapInstruction({
+                    ...accounts,
+                    params: {
+                        amountIn: firstBuyParam.buyAmount,
+                        minimumAmountOut: firstBuyParam.minimumAmountOut,
+                    },
+                }),
+                remainingAccounts
+            ),
+            ...postInstructions,
+        ]
     }
 
-    protected async buildSwap2WithTransferHookBuyTx(
+    protected async buildSwap2WithTransferHookBuy(
         firstBuyParam: FirstBuyWithTransferHookParams,
-        baseMint: PublicKey,
-        config: PublicKey,
+        baseMint: Address,
+        config: Address,
         quote: QuoteMint,
         enableFirstSwapWithMinFee: boolean
-    ): Promise<Transaction> {
+    ): Promise<Instruction[]> {
         const { transferHookAccountsInfo, transferHookAccounts } = firstBuyParam
         // the base mint does not exist before the pool is created, so its hook
         // accounts cannot be resolved here
@@ -590,20 +673,22 @@ export class DynamicBondingCurveProgram {
         )
         remainingAccounts.push(...transferHookAccounts)
 
-        return this.program.methods
-            .swap2WithTransferHook(
-                {
-                    amount0: firstBuyParam.buyAmount,
-                    amount1: firstBuyParam.minimumAmountOut,
-                    swapMode: SwapMode.ExactIn,
-                },
-                transferHookAccountsInfo
-            )
-            .accountsPartial(accounts)
-            .remainingAccounts(remainingAccounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return [
+            ...preInstructions,
+            withRemainingAccounts(
+                getSwap2WithTransferHookInstruction({
+                    ...accounts,
+                    params: {
+                        amount0: firstBuyParam.buyAmount,
+                        amount1: firstBuyParam.minimumAmountOut,
+                        swapMode: SwapMode.ExactIn,
+                    },
+                    transferHookAccountsInfo,
+                }),
+                remainingAccounts
+            ),
+            ...postInstructions,
+        ]
     }
 
     /**
@@ -614,18 +699,18 @@ export class DynamicBondingCurveProgram {
      * the transfer-hook claim variant.
      */
     protected async prepareTradingFeeClaim(params: {
-        payer: PublicKey
-        feeReceiver: PublicKey
-        claimer: PublicKey
-        pool: PublicKey
+        payer: TransactionSigner
+        feeReceiver: Address
+        claimer: TransactionSigner
+        pool: Address
         transferHook: boolean
         /** The method that claims from a transfer-hook pool, named in the error. */
         transferHookMethod: string
     }): Promise<{
         accounts: ClaimTradingFeeAccounts
-        config: PublicKey
-        preInstructions: TransactionInstruction[]
-        postInstructions: TransactionInstruction[]
+        config: Address
+        preInstructions: Instruction[]
+        postInstructions: Instruction[]
         hook?: { info: TransferHookAccountsInfo; accounts: AccountMeta[] }
     }> {
         const { payer, feeReceiver, claimer, pool, transferHook } = params
@@ -646,73 +731,73 @@ export class DynamicBondingCurveProgram {
         const {
             addresses: [tokenAAccount, quoteAta],
             instructions: preInstructions,
-        } = await getOrCreateATAs(
-            this.connection,
-            payer,
-            [
-                {
-                    mint: poolState.baseMint,
-                    owner: feeReceiver,
-                    tokenProgram: tokenBaseProgram,
-                },
-                ...(quoteIsSol
-                    ? []
-                    : [
-                          {
-                              mint: quoteMint,
-                              owner: feeReceiver,
-                              tokenProgram: tokenQuoteProgram,
-                          },
-                      ]),
-            ],
-            this.commitment
-        )
+        } = await getOrCreateATAs(this.rpc, payer, [
+            {
+                mint: poolState.baseMint,
+                owner: feeReceiver,
+                tokenProgram: tokenBaseProgram,
+            },
+            ...(quoteIsSol
+                ? []
+                : [
+                      {
+                          mint: quoteMint,
+                          owner: feeReceiver,
+                          tokenProgram: tokenQuoteProgram,
+                      },
+                  ]),
+        ])
         const tokenBAccount = quoteIsSol
-            ? await PublicKey.createWithSeed(
-                  claimer,
-                  CLAIM_WSOL_SEED,
-                  tokenQuoteProgram
-              )
+            ? await createAddressWithSeed({
+                  baseAddress: claimer.address,
+                  seed: CLAIM_WSOL_SEED,
+                  programAddress: tokenQuoteProgram,
+              })
             : quoteAta
-        const postInstructions: TransactionInstruction[] = []
+        const postInstructions: Instruction[] = []
         if (quoteIsSol) {
+            const accountSize = getTokenSize()
             // createAccountWithSeed fails once anyone sends lamports to this
             // address, so fund and allocate it separately
             preInstructions.push(
-                SystemProgram.transfer({
-                    fromPubkey: payer,
-                    toPubkey: tokenBAccount,
-                    lamports: await getMinimumBalanceForRentExemptAccount(
-                        this.connection,
-                        this.commitment
-                    ),
+                getTransferSolInstruction({
+                    source: payer,
+                    destination: tokenBAccount,
+                    amount: await this.rpc
+                        .getMinimumBalanceForRentExemption(BigInt(accountSize))
+                        .send(),
                 }),
-                SystemProgram.allocate({
-                    accountPubkey: tokenBAccount,
-                    basePubkey: claimer,
+                getAllocateWithSeedInstruction({
+                    newAccount: tokenBAccount,
+                    baseAccount: claimer,
+                    base: claimer.address,
                     seed: CLAIM_WSOL_SEED,
-                    space: ACCOUNT_SIZE,
-                    programId: tokenQuoteProgram,
+                    space: accountSize,
+                    programAddress: tokenQuoteProgram,
                 }),
-                createInitializeAccount3Instruction(
-                    tokenBAccount,
-                    NATIVE_MINT,
-                    claimer,
-                    tokenQuoteProgram
+                getInitializeAccount3Instruction(
+                    {
+                        account: tokenBAccount,
+                        mint: NATIVE_MINT,
+                        owner: claimer.address,
+                    },
+                    { programAddress: tokenQuoteProgram }
                 )
             )
             postInstructions.push(
-                createCloseAccountInstruction(
-                    tokenBAccount,
-                    feeReceiver,
-                    claimer,
-                    [],
-                    tokenQuoteProgram
+                getCloseAccountInstruction(
+                    {
+                        account: tokenBAccount,
+                        destination: feeReceiver,
+                        owner: claimer,
+                    },
+                    { programAddress: tokenQuoteProgram }
                 )
             )
         }
+        const programAccounts = await this.programAccounts()
         const accounts = {
-            poolAuthority: this.poolAuthority,
+            ...programAccounts,
             pool,
             tokenAAccount,
             tokenBAccount,
@@ -737,7 +822,7 @@ export class DynamicBondingCurveProgram {
                               accountsType: AccountsType.TransferHookBase,
                               source: poolState.baseVault,
                               destination: tokenAAccount,
-                              authority: this.poolAuthority,
+                              authority: programAccounts.poolAuthority,
                           },
                       ]
                   )
@@ -747,56 +832,40 @@ export class DynamicBondingCurveProgram {
 
     /** The extra accounts a Token-2022 transfer hook needs for each transfer, in the program's slice format. */
     protected async getRemainingAccountsForTransferHook(
-        mint: PublicKey,
+        mint: Address,
         transfers: TransferHookTransfer[]
     ): Promise<{
         info: TransferHookAccountsInfo
         accounts: AccountMeta[]
     }> {
-        const mintInfo = await this.connection.getAccountInfo(
-            mint,
-            this.commitment
-        )
-        if (!mintInfo) {
-            throw new Error(`Invalid mint: ${mint.toString()}`)
+        const mintInfo = await fetchEncodedAccount(this.rpc, mint)
+        if (!mintInfo.exists) {
+            throw new Error(`Invalid mint: ${mint}`)
         }
-        if (mintInfo.owner.equals(TOKEN_PROGRAM_ID)) {
+        if (mintInfo.programAddress === TOKEN_PROGRAM_ADDRESS) {
             return { info: { slices: [] }, accounts: [] }
         }
 
-        const mintState = unpackMint(mint, mintInfo, TOKEN_2022_PROGRAM_ID)
-        const transferHook = getTransferHook(mintState)
-        if (!transferHook || transferHook.programId.equals(PublicKey.default)) {
+        const transferHook = unwrapOption(
+            decodeMint(mintInfo).data.extensions
+        )?.find((extension) => extension.__kind === 'TransferHook')
+        if (!transferHook || transferHook.programId === DEFAULT_ADDRESS) {
             return { info: { slices: [] }, accounts: [] }
         }
 
         const slices: TransferHookAccountsInfo['slices'] = []
         const accounts: AccountMeta[] = []
         for (const transfer of transfers) {
-            const transferWithHookIx = createTransferCheckedInstruction(
-                transfer.source,
-                mint,
-                transfer.destination,
-                transfer.authority,
-                BigInt(0),
-                mintState.decimals,
-                [],
-                TOKEN_2022_PROGRAM_ID
-            )
-            await addExtraAccountMetasForExecute(
-                this.connection,
-                transferWithHookIx,
-                transferHook.programId,
-                transfer.source,
-                mint,
-                transfer.destination,
-                transfer.authority,
-                BigInt(0),
-                this.commitment
-            )
-            const transferHookAccounts = transferWithHookIx.keys.slice(
-                TRANSFER_CHECKED_FIXED_ACCOUNTS
-            )
+            const transferHookAccounts =
+                await resolveExtraAccountMetasForExecute({
+                    rpc: this.rpc,
+                    transferHookProgramAddress: transferHook.programId,
+                    source: transfer.source,
+                    mint,
+                    destination: transfer.destination,
+                    owner: transfer.authority,
+                    amount: 0n,
+                })
             slices.push({
                 accountsType: transfer.accountsType,
                 length: transferHookAccounts.length,
@@ -807,20 +876,23 @@ export class DynamicBondingCurveProgram {
         return { info: { slices }, accounts }
     }
 
-    protected async buildWithdrawMigrationFeeTx(
+    protected async buildWithdrawMigrationFee(
         role: keyof typeof WITHDRAW_MIGRATION_FEE_FLAG,
-        pool: PublicKey,
-        sender: PublicKey
-    ): Promise<Transaction> {
+        pool: Address,
+        sender: TransactionSigner
+    ): Promise<Instruction[]> {
         const { accounts, preInstructions, postInstructions } =
             await this.resolveWithdrawAccounts(pool, sender)
 
-        return this.program.methods
-            .withdrawMigrationFee(WITHDRAW_MIGRATION_FEE_FLAG[role])
-            .accountsPartial({ ...accounts, sender })
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return [
+            ...preInstructions,
+            getWithdrawMigrationFeeInstruction({
+                ...accounts,
+                sender,
+                flag: WITHDRAW_MIGRATION_FEE_FLAG[role],
+            }),
+            ...postInstructions,
+        ]
     }
 
     /**
@@ -829,20 +901,19 @@ export class DynamicBondingCurveProgram {
      * signer's quote token account created and SOL unwrapped afterwards.
      */
     protected async resolveWithdrawAccounts(
-        pool: PublicKey,
-        owner: PublicKey
+        pool: Address,
+        owner: TransactionSigner
     ): Promise<{
-        accounts: {
-            poolAuthority: PublicKey
-            config: PublicKey
-            virtualPool: PublicKey
-            tokenQuoteAccount: PublicKey
-            quoteVault: PublicKey
-            quoteMint: PublicKey
-            tokenQuoteProgram: PublicKey
+        accounts: ProgramAccounts & {
+            config: Address
+            virtualPool: Address
+            tokenQuoteAccount: Address
+            quoteVault: Address
+            quoteMint: Address
+            tokenQuoteProgram: Address
         }
-        preInstructions: TransactionInstruction[]
-        postInstructions: TransactionInstruction[]
+        preInstructions: Instruction[]
+        postInstructions: Instruction[]
     }> {
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
@@ -852,22 +923,17 @@ export class DynamicBondingCurveProgram {
         const {
             addresses: [tokenQuoteAccount],
             instructions: preInstructions,
-        } = await getOrCreateATAs(
-            this.connection,
-            owner,
-            [
-                {
-                    mint: poolConfigState.quoteMint,
-                    owner,
-                    tokenProgram: tokenQuoteProgram,
-                },
-            ],
-            this.commitment
-        )
+        } = await getOrCreateATAs(this.rpc, owner, [
+            {
+                mint: poolConfigState.quoteMint,
+                owner: owner.address,
+                tokenProgram: tokenQuoteProgram,
+            },
+        ])
 
         return {
             accounts: {
-                poolAuthority: this.poolAuthority,
+                ...(await this.programAccounts()),
                 config: virtualPool.poolState.config,
                 virtualPool: pool,
                 tokenQuoteAccount,
@@ -877,7 +943,7 @@ export class DynamicBondingCurveProgram {
             },
             preInstructions,
             postInstructions: isNativeSol(poolConfigState.quoteMint)
-                ? [unwrapSOLInstruction(owner, owner)]
+                ? [await unwrapSOLInstruction(owner, owner.address)]
                 : [],
         }
     }

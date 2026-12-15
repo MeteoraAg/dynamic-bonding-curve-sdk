@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { SafeMath } from './safeMath'
 import {
     getDeltaAmountBaseUnsigned,
@@ -40,23 +39,22 @@ import { ProgramError } from './errors'
 import { requireU64 } from './bounds'
 
 export type SwapAmountFromOutput = {
-    amountIn: BN
-    nextSqrtPrice: BN
+    amountIn: bigint
+    nextSqrtPrice: bigint
 }
 
 type SwapFees = {
-    tradingFee: BN
-    protocolFee: BN
-    referralFee: BN
+    tradingFee: bigint
+    protocolFee: bigint
+    referralFee: bigint
 }
 
 type Curve = Pick<QuotePoolConfig, 'curve' | 'sqrtStartPrice'>
 
-const ZERO = new BN(0)
 const NO_FEES: SwapFees = {
-    tradingFee: ZERO,
-    protocolFee: ZERO,
-    referralFee: ZERO,
+    tradingFee: 0n,
+    protocolFee: 0n,
+    referralFee: 0n,
 }
 
 function assertSlippageBps(slippageBps: number): void {
@@ -65,14 +63,30 @@ function assertSlippageBps(slippageBps: number): void {
     }
 }
 
-function minimumAmountOutWithSlippage(amount: BN, slippageBps: number): BN {
-    assertSlippageBps(slippageBps)
-    return amount.muln(MAX_BASIS_POINT - slippageBps).divn(MAX_BASIS_POINT)
+// slippageBps can carry a fraction, so the factor is scaled to an integer.
+const SLIPPAGE_SCALE = 1_000_000
+
+function scaleByBps(amount: bigint, bps: number): bigint {
+    return (
+        (amount * BigInt(Math.round(bps * SLIPPAGE_SCALE))) /
+        BigInt(MAX_BASIS_POINT * SLIPPAGE_SCALE)
+    )
 }
 
-function maximumAmountInWithSlippage(amount: BN, slippageBps: number): BN {
+function minimumAmountOutWithSlippage(
+    amount: bigint,
+    slippageBps: number
+): bigint {
     assertSlippageBps(slippageBps)
-    return amount.muln(MAX_BASIS_POINT + slippageBps).divn(MAX_BASIS_POINT)
+    return scaleByBps(amount, MAX_BASIS_POINT - slippageBps)
+}
+
+function maximumAmountInWithSlippage(
+    amount: bigint,
+    slippageBps: number
+): bigint {
+    assertSlippageBps(slippageBps)
+    return scaleByBps(amount, MAX_BASIS_POINT + slippageBps)
 }
 
 // the caller still has to bundle the swap after initialize pool in the same transaction, without CPI
@@ -94,16 +108,14 @@ function beginSwapQuote(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     swapBaseForQuote: boolean,
-    amount: BN,
+    amount: bigint,
     hasReferral: boolean,
     transferFees?: QuoteTransferFees
 ) {
-    if (amount.isZero()) {
+    if (amount === 0n) {
         throw new Error(ProgramError.AmountIsZero)
     }
-    if (
-        virtualPool.poolState.quoteReserve.gte(config.migrationQuoteThreshold)
-    ) {
+    if (virtualPool.poolState.quoteReserve >= config.migrationQuoteThreshold) {
         throw new Error(ProgramError.PoolIsCompleted)
     }
 
@@ -122,12 +134,12 @@ function beginSwapQuote(
 function tradeFeeNumerator(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    currentPoint: BN,
+    currentPoint: bigint,
     tradeDirection: TradeDirection,
-    amount: BN,
+    amount: bigint,
     amountExcludesFee: boolean,
     eligibleForFirstSwapWithMinFee: boolean
-): BN {
+): bigint {
     if (eligibleForFirstSwapWithMinFee) {
         return getMinBaseFeeNumerator(config.poolFees)
     }
@@ -145,10 +157,10 @@ function tradeFeeNumerator(
 }
 
 function takeFee(
-    feeNumerator: BN,
-    includedFeeAmount: BN,
+    feeNumerator: bigint,
+    includedFeeAmount: bigint,
     hasReferral: boolean
-): { amount: BN; fees: SwapFees } {
+): { amount: bigint; fees: SwapFees } {
     const { amount, ...fees } = getFeeOnAmount(
         feeNumerator,
         includedFeeAmount,
@@ -158,10 +170,10 @@ function takeFee(
 }
 
 function addFee(
-    feeNumerator: BN,
-    excludedFeeAmount: BN,
+    feeNumerator: bigint,
+    excludedFeeAmount: bigint,
     hasReferral: boolean
-): { amount: BN; fees: SwapFees } {
+): { amount: bigint; fees: SwapFees } {
     const [amount, feeAmount] = getIncludedFeeAmount(
         feeNumerator,
         excludedFeeAmount
@@ -177,7 +189,7 @@ function swapFromInput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     tradeDirection: TradeDirection,
-    amountIn: BN
+    amountIn: bigint
 ): SwapAmount {
     return tradeDirection === TradeDirection.BaseToQuote
         ? calculateBaseToQuoteFromAmountIn(
@@ -202,10 +214,10 @@ function swapFromInput(
 export function getSwapResultFromExactInput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2 {
     const feeNumerator = tradeFeeNumerator(
@@ -234,7 +246,7 @@ export function getSwapResultFromExactInput(
         tradeDirection,
         actualAmountIn
     )
-    if (!amountLeft.isZero()) {
+    if (amountLeft !== 0n) {
         throw new Error(ProgramError.InsufficientLiquidity)
     }
 
@@ -265,10 +277,10 @@ export function getSwapResultFromExactInput(
 export function getSwapResult(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult {
     const result = getSwapResultFromExactInput(
@@ -299,10 +311,10 @@ export function getSwapResult(
 export function getSwapResultFromPartialInput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2 {
     const feeNumerator = tradeFeeNumerator(
@@ -334,7 +346,7 @@ export function getSwapResultFromPartialInput(
 
     // when the curve runs out, the fee is recomputed on the part that was swapped
     let includedFeeInputAmount = amountIn
-    if (!amountLeft.isZero()) {
+    if (amountLeft !== 0n) {
         actualAmountIn = SafeMath.sub(actualAmountIn, amountLeft)
         if (feeMode.feesOnInput) {
             const partialFeeNumerator = tradeFeeNumerator(
@@ -384,10 +396,10 @@ export function getSwapResultFromPartialInput(
 export function getSwapResultFromExactOutput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountOut: BN,
+    amountOut: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2 {
     let fees = NO_FEES
@@ -421,7 +433,7 @@ export function getSwapResultFromExactOutput(
                   virtualPool.poolState.sqrtPrice,
                   includedFeeOutAmount
               )
-    if (nextSqrtPrice.gt(config.migrationSqrtPrice)) {
+    if (nextSqrtPrice > config.migrationSqrtPrice) {
         throw new Error(ProgramError.InsufficientLiquidity)
     }
 
@@ -444,7 +456,7 @@ export function getSwapResultFromExactOutput(
     }
 
     return {
-        amountLeft: ZERO,
+        amountLeft: 0n,
         includedFeeInputAmount,
         excludedFeeInputAmount: amountIn,
         outputAmount: amountOut,
@@ -459,20 +471,20 @@ export function getSwapResultFromExactOutput(
 /** Quote received for amountIn base, walking the curve down from currentSqrtPrice. */
 export function calculateBaseToQuoteFromAmountIn(
     configState: Curve,
-    currentSqrtPrice: BN,
-    amountIn: BN
+    currentSqrtPrice: bigint,
+    amountIn: bigint
 ): SwapAmount {
-    let totalOutputAmount = ZERO
+    let totalOutputAmount = 0n
     let sqrtPrice = currentSqrtPrice
     let amountLeft = amountIn
 
     for (let i = configState.curve.length - 2; i >= 0; i--) {
         const point = configState.curve[i]
         const liquidity = configState.curve[i + 1].liquidity
-        if (point.sqrtPrice.isZero() || point.liquidity.isZero()) {
+        if (point.sqrtPrice === 0n || point.liquidity === 0n) {
             continue
         }
-        if (!point.sqrtPrice.lt(sqrtPrice)) {
+        if (point.sqrtPrice >= sqrtPrice) {
             continue
         }
 
@@ -482,7 +494,7 @@ export function calculateBaseToQuoteFromAmountIn(
             liquidity,
             Rounding.Up
         )
-        if (amountLeft.lt(maxAmountIn)) {
+        if (amountLeft < maxAmountIn) {
             const nextSqrtPrice = getNextSqrtPriceFromInput(
                 sqrtPrice,
                 liquidity,
@@ -490,36 +502,34 @@ export function calculateBaseToQuoteFromAmountIn(
                 true
             )
             totalOutputAmount = requireU64(
-                totalOutputAmount.add(
+                totalOutputAmount +
                     getDeltaAmountQuoteUnsigned(
                         nextSqrtPrice,
                         sqrtPrice,
                         liquidity,
                         Rounding.Down
                     )
-                )
             )
             sqrtPrice = nextSqrtPrice
-            amountLeft = ZERO
+            amountLeft = 0n
             break
         }
 
         totalOutputAmount = requireU64(
-            totalOutputAmount.add(
+            totalOutputAmount +
                 getDeltaAmountQuoteUnsigned(
                     point.sqrtPrice,
                     sqrtPrice,
                     liquidity,
                     Rounding.Down
                 )
-            )
         )
         sqrtPrice = point.sqrtPrice
         amountLeft = SafeMath.sub(amountLeft, requireU64(maxAmountIn))
     }
 
     // the first segment runs down to sqrtStartPrice
-    if (!amountLeft.isZero()) {
+    if (amountLeft !== 0n) {
         const liquidity = configState.curve[0].liquidity
         let nextSqrtPrice = getNextSqrtPriceFromInput(
             sqrtPrice,
@@ -527,7 +537,7 @@ export function calculateBaseToQuoteFromAmountIn(
             amountLeft,
             true
         )
-        if (nextSqrtPrice.lt(configState.sqrtStartPrice)) {
+        if (nextSqrtPrice < configState.sqrtStartPrice) {
             nextSqrtPrice = configState.sqrtStartPrice
             amountLeft = SafeMath.sub(
                 amountLeft,
@@ -539,17 +549,16 @@ export function calculateBaseToQuoteFromAmountIn(
                 )
             )
         } else {
-            amountLeft = ZERO
+            amountLeft = 0n
         }
         totalOutputAmount = requireU64(
-            totalOutputAmount.add(
+            totalOutputAmount +
                 getDeltaAmountQuoteUnsigned(
                     nextSqrtPrice,
                     sqrtPrice,
                     liquidity,
                     Rounding.Down
                 )
-            )
         )
         sqrtPrice = nextSqrtPrice
     }
@@ -564,20 +573,21 @@ export function calculateBaseToQuoteFromAmountIn(
 /** Base received for amountIn quote, walking the curve up to stopSqrtPrice. */
 export function calculateQuoteToBaseFromAmountIn(
     configState: Pick<QuotePoolConfig, 'curve'>,
-    currentSqrtPrice: BN,
-    amountIn: BN,
-    stopSqrtPrice: BN
+    currentSqrtPrice: bigint,
+    amountIn: bigint,
+    stopSqrtPrice: bigint
 ): SwapAmount {
-    let totalOutputAmount = ZERO
+    let totalOutputAmount = 0n
     let sqrtPrice = currentSqrtPrice
     let amountLeft = amountIn
 
     for (const point of configState.curve) {
-        if (point.sqrtPrice.isZero() || point.liquidity.isZero()) {
+        if (point.sqrtPrice === 0n || point.liquidity === 0n) {
             break
         }
-        const referenceSqrtPrice = BN.min(stopSqrtPrice, point.sqrtPrice)
-        if (!referenceSqrtPrice.gt(sqrtPrice)) {
+        const referenceSqrtPrice =
+            stopSqrtPrice < point.sqrtPrice ? stopSqrtPrice : point.sqrtPrice
+        if (referenceSqrtPrice <= sqrtPrice) {
             continue
         }
 
@@ -587,7 +597,7 @@ export function calculateQuoteToBaseFromAmountIn(
             point.liquidity,
             Rounding.Up
         )
-        if (amountLeft.lt(maxAmountIn)) {
+        if (amountLeft < maxAmountIn) {
             const nextSqrtPrice = getNextSqrtPriceFromInput(
                 sqrtPrice,
                 point.liquidity,
@@ -595,33 +605,31 @@ export function calculateQuoteToBaseFromAmountIn(
                 false
             )
             totalOutputAmount = requireU64(
-                totalOutputAmount.add(
+                totalOutputAmount +
                     getDeltaAmountBaseUnsigned(
                         sqrtPrice,
                         nextSqrtPrice,
                         point.liquidity,
                         Rounding.Down
                     )
-                )
             )
             sqrtPrice = nextSqrtPrice
-            amountLeft = ZERO
+            amountLeft = 0n
             break
         }
 
         totalOutputAmount = requireU64(
-            totalOutputAmount.add(
+            totalOutputAmount +
                 getDeltaAmountBaseUnsigned(
                     sqrtPrice,
                     referenceSqrtPrice,
                     point.liquidity,
                     Rounding.Down
                 )
-            )
         )
         sqrtPrice = referenceSqrtPrice
         amountLeft = SafeMath.sub(amountLeft, requireU64(maxAmountIn))
-        if (sqrtPrice.eq(stopSqrtPrice)) {
+        if (sqrtPrice === stopSqrtPrice) {
             break
         }
     }
@@ -636,20 +644,20 @@ export function calculateQuoteToBaseFromAmountIn(
 /** Base needed for outAmount quote, walking the curve down from currentSqrtPrice. */
 export function calculateBaseToQuoteFromAmountOut(
     configState: Curve,
-    currentSqrtPrice: BN,
-    outAmount: BN
+    currentSqrtPrice: bigint,
+    outAmount: bigint
 ): SwapAmountFromOutput {
     let sqrtPrice = currentSqrtPrice
     let amountLeft = outAmount
-    let totalAmountIn = ZERO
+    let totalAmountIn = 0n
 
     for (let i = configState.curve.length - 2; i >= 0; i--) {
         const point = configState.curve[i]
         const liquidity = configState.curve[i + 1].liquidity
-        if (point.sqrtPrice.isZero() || point.liquidity.isZero()) {
+        if (point.sqrtPrice === 0n || point.liquidity === 0n) {
             continue
         }
-        if (!point.sqrtPrice.lt(sqrtPrice)) {
+        if (point.sqrtPrice >= sqrtPrice) {
             continue
         }
 
@@ -659,7 +667,7 @@ export function calculateBaseToQuoteFromAmountOut(
             liquidity,
             Rounding.Down
         )
-        if (amountLeft.lt(maxAmountOut)) {
+        if (amountLeft < maxAmountOut) {
             const nextSqrtPrice = getNextSqrtPriceFromOutput(
                 sqrtPrice,
                 liquidity,
@@ -667,35 +675,33 @@ export function calculateBaseToQuoteFromAmountOut(
                 true
             )
             totalAmountIn = requireU64(
-                totalAmountIn.add(
+                totalAmountIn +
                     getDeltaAmountBaseUnsigned(
                         nextSqrtPrice,
                         sqrtPrice,
                         liquidity,
                         Rounding.Up
                     )
-                )
             )
             sqrtPrice = nextSqrtPrice
-            amountLeft = ZERO
+            amountLeft = 0n
             break
         }
 
         totalAmountIn = requireU64(
-            totalAmountIn.add(
+            totalAmountIn +
                 getDeltaAmountBaseUnsigned(
                     point.sqrtPrice,
                     sqrtPrice,
                     liquidity,
                     Rounding.Up
                 )
-            )
         )
         sqrtPrice = point.sqrtPrice
         amountLeft = SafeMath.sub(amountLeft, requireU64(maxAmountOut))
     }
 
-    if (!amountLeft.isZero()) {
+    if (amountLeft !== 0n) {
         const liquidity = configState.curve[0].liquidity
         const maxAmountOut = getDeltaAmountQuoteUnsigned256(
             configState.sqrtStartPrice,
@@ -703,7 +709,7 @@ export function calculateBaseToQuoteFromAmountOut(
             liquidity,
             Rounding.Down
         )
-        if (amountLeft.gt(maxAmountOut)) {
+        if (amountLeft > maxAmountOut) {
             throw new Error(ProgramError.InsufficientLiquidity)
         }
         const nextSqrtPrice = getNextSqrtPriceFromOutput(
@@ -712,18 +718,17 @@ export function calculateBaseToQuoteFromAmountOut(
             amountLeft,
             true
         )
-        if (nextSqrtPrice.lt(configState.sqrtStartPrice)) {
+        if (nextSqrtPrice < configState.sqrtStartPrice) {
             throw new Error(ProgramError.InsufficientLiquidity)
         }
         totalAmountIn = requireU64(
-            totalAmountIn.add(
+            totalAmountIn +
                 getDeltaAmountBaseUnsigned(
                     nextSqrtPrice,
                     sqrtPrice,
                     liquidity,
                     Rounding.Up
                 )
-            )
         )
         sqrtPrice = nextSqrtPrice
     }
@@ -734,18 +739,18 @@ export function calculateBaseToQuoteFromAmountOut(
 /** Quote needed for outAmount base, walking the curve up from currentSqrtPrice. */
 export function calculateQuoteToBaseFromAmountOut(
     configState: Pick<QuotePoolConfig, 'curve'>,
-    currentSqrtPrice: BN,
-    outAmount: BN
+    currentSqrtPrice: bigint,
+    outAmount: bigint
 ): SwapAmountFromOutput {
-    let totalInAmount = ZERO
+    let totalInAmount = 0n
     let sqrtPrice = currentSqrtPrice
     let amountLeft = outAmount
 
     for (const point of configState.curve) {
-        if (point.sqrtPrice.isZero() || point.liquidity.isZero()) {
+        if (point.sqrtPrice === 0n || point.liquidity === 0n) {
             break
         }
-        if (!point.sqrtPrice.gt(sqrtPrice)) {
+        if (point.sqrtPrice <= sqrtPrice) {
             continue
         }
 
@@ -755,7 +760,7 @@ export function calculateQuoteToBaseFromAmountOut(
             point.liquidity,
             Rounding.Down
         )
-        if (amountLeft.lt(maxAmountOut)) {
+        if (amountLeft < maxAmountOut) {
             const nextSqrtPrice = getNextSqrtPriceFromOutput(
                 sqrtPrice,
                 point.liquidity,
@@ -763,35 +768,33 @@ export function calculateQuoteToBaseFromAmountOut(
                 false
             )
             totalInAmount = requireU64(
-                totalInAmount.add(
+                totalInAmount +
                     getDeltaAmountQuoteUnsigned(
                         sqrtPrice,
                         nextSqrtPrice,
                         point.liquidity,
                         Rounding.Up
                     )
-                )
             )
             sqrtPrice = nextSqrtPrice
-            amountLeft = ZERO
+            amountLeft = 0n
             break
         }
 
         totalInAmount = requireU64(
-            totalInAmount.add(
+            totalInAmount +
                 getDeltaAmountQuoteUnsigned(
                     sqrtPrice,
                     point.sqrtPrice,
                     point.liquidity,
                     Rounding.Up
                 )
-            )
         )
         sqrtPrice = point.sqrtPrice
         amountLeft = SafeMath.sub(amountLeft, requireU64(maxAmountOut))
     }
 
-    if (!amountLeft.isZero()) {
+    if (amountLeft !== 0n) {
         throw new Error(ProgramError.AmountLeftIsNotZero)
     }
 
@@ -803,10 +806,10 @@ export function swapQuote(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     swapBaseForQuote: boolean,
-    amountIn: BN,
+    amountIn: bigint,
     slippageBps: number = 0,
     hasReferral: boolean,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean,
     transferFees?: QuoteTransferFees
 ): SwapQuoteResult {
@@ -839,13 +842,13 @@ export function swapQuoteExactIn(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     swapBaseForQuote: boolean,
-    amountIn: BN,
+    amountIn: bigint,
     slippageBps: number = 0,
     hasReferral: boolean,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean,
     transferFees?: QuoteTransferFees
-): SwapQuote2Result & { minimumAmountOut: BN } {
+): SwapQuote2Result & { minimumAmountOut: bigint } {
     const { tradeDirection, feeMode, input, output } = beginSwapQuote(
         virtualPool,
         config,
@@ -858,7 +861,7 @@ export function swapQuoteExactIn(
         input,
         amountIn
     ).amount
-    if (excludedAmountIn.isZero()) {
+    if (excludedAmountIn === 0n) {
         throw new Error(ProgramError.AmountIsZero)
     }
 
@@ -897,10 +900,10 @@ export function swapQuotePartialFill(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     swapBaseForQuote: boolean,
-    amountIn: BN,
+    amountIn: bigint,
     slippageBps: number = 0,
     hasReferral: boolean,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean,
     transferFees?: QuoteTransferFees
 ): SwapQuote2Result {
@@ -916,7 +919,7 @@ export function swapQuotePartialFill(
         input,
         amountIn
     ).amount
-    if (excludedAmountIn.isZero()) {
+    if (excludedAmountIn === 0n) {
         throw new Error(ProgramError.AmountIsZero)
     }
 
@@ -934,14 +937,15 @@ export function swapQuotePartialFill(
             eligibleForFirstSwapWithMinFee
         )
     )
-    const includedAmountIn = result.amountLeft.isZero()
-        ? amountIn
-        : calculateTransferFeeIncludedAmount(
-              input,
-              result.includedFeeInputAmount
-          ).amount
+    const includedAmountIn =
+        result.amountLeft === 0n
+            ? amountIn
+            : calculateTransferFeeIncludedAmount(
+                  input,
+                  result.includedFeeInputAmount
+              ).amount
     // a partial fill under an active rate limiter can reconstruct an input above amountIn
-    if (includedAmountIn.gt(amountIn)) {
+    if (includedAmountIn > amountIn) {
         throw new Error(ProgramError.ExceededInputAmount)
     }
     const excludedAmountOut = calculateTransferFeeExcludedAmount(
@@ -965,10 +969,10 @@ export function swapQuoteExactOut(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
     swapBaseForQuote: boolean,
-    outAmount: BN,
+    outAmount: bigint,
     slippageBps: number = 0,
     hasReferral: boolean,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean,
     transferFees?: QuoteTransferFees
 ): SwapQuote2Result {

@@ -1,5 +1,13 @@
-import { SystemProgram, Transaction } from '@solana/web3.js'
+import type { Instruction } from '@solana/kit'
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
 import { DynamicBondingCurveProgram } from './program'
+import {
+    getClaimPartnerPoolCreationFeeInstruction,
+    getClaimTradingFee2Instruction,
+    getClaimTradingFeeInstruction,
+    getCreatePartnerMetadataInstruction,
+    getPartnerWithdrawSurplusInstruction,
+} from '../generated/dynamic-bonding-curve'
 import {
     type ClaimPartnerPoolCreationFeeParams,
     type ClaimPartnerTradingFeeParams,
@@ -15,15 +23,16 @@ import {
     type PartnerWithdrawSurplusParams,
     type WithdrawMigrationFeeParams,
 } from '../types'
-import { derivePartnerMetadata } from '../helpers'
-import BN from 'bn.js'
+import { derivePartnerMetadata, withRemainingAccounts } from '../helpers'
 
 export class PartnerService extends DynamicBondingCurveProgram {
     /**
      * Build a transaction that creates a partner-owned pool config.
      * @deprecated Use `createConfig2`. This instruction rejects a quote mint with a non-zero transfer fee or a live transfer fee config authority.
      */
-    async createConfig(params: CreateConfigParams): Promise<Transaction> {
+    async createConfig(
+        params: CreateConfigParams
+    ): Promise<{ instructions: Instruction[] }> {
         const {
             config,
             feeClaimer,
@@ -34,7 +43,7 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction } = await this.buildCreateConfigTx({
+        const { instructions } = await this.buildCreateConfig({
             configParam,
             config,
             feeClaimer,
@@ -43,14 +52,16 @@ export class PartnerService extends DynamicBondingCurveProgram {
             quoteMint,
             tokenBadge,
         })
-        return transaction
+        return { instructions }
     }
 
     /**
      * Build a transaction that creates a partner-owned pool config.
      * `transferFeeParameters` sets the base mint fee, including at 0 basis points. Pass `null` when there is no base fee.
      */
-    async createConfig2(params: CreateConfig2Params): Promise<Transaction> {
+    async createConfig2(
+        params: CreateConfig2Params
+    ): Promise<{ instructions: Instruction[] }> {
         const {
             config,
             feeClaimer,
@@ -62,7 +73,7 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction } = await this.buildCreateConfig2Tx({
+        const { instructions } = await this.buildCreateConfig2({
             configParam,
             config,
             feeClaimer,
@@ -72,13 +83,13 @@ export class PartnerService extends DynamicBondingCurveProgram {
             tokenBadge,
             transferFeeParameters,
         })
-        return transaction
+        return { instructions }
     }
 
     /** Build a transaction that creates a partner-owned transfer-hook pool config. */
     async createConfigWithTransferHook(
         params: CreateConfigWithTransferHookParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const {
             config,
             feeClaimer,
@@ -90,7 +101,7 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction } = await this.buildCreateConfigWithTransferHookTx({
+        const { instructions } = await this.buildCreateConfigWithTransferHook({
             configParam,
             config,
             feeClaimer,
@@ -100,16 +111,16 @@ export class PartnerService extends DynamicBondingCurveProgram {
             tokenBadge,
             transferHookProgram,
         })
-        return transaction
+        return { instructions }
     }
 
     /**
      * Build one transaction that creates a config with createConfig2 and initializes its pool.
-     * The transaction exceeds the 1232-byte limit once the curve has 8 or more points; use `createConfigAndPoolWithFirstBuy`, which returns the two transactions separately.
+     * The transaction exceeds the 1232-byte limit once the curve has 8 or more points; use `createConfigAndPoolWithFirstBuy`, which returns the instructions of the two transactions separately.
      */
     async createConfigAndPool(
         params: CreateConfigAndPoolParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const {
             config,
             feeClaimer,
@@ -122,8 +133,8 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction: createConfigTx, quote } =
-            await this.buildCreateConfig2Tx({
+        const { instructions: createConfigInstructions, quote } =
+            await this.buildCreateConfig2({
                 configParam,
                 config,
                 feeClaimer,
@@ -133,22 +144,27 @@ export class PartnerService extends DynamicBondingCurveProgram {
                 tokenBadge,
                 transferFeeParameters,
             })
-        const createPoolTx = await this.buildCreatePoolTx(
-            { ...preCreatePoolParam, config, payer },
+        const createPoolInstructions = await this.buildCreatePool(
+            { ...preCreatePoolParam, config: config.address, payer },
             params.tokenType,
             quote
         )
 
-        return new Transaction().add(createConfigTx, createPoolTx)
+        return {
+            instructions: [
+                ...createConfigInstructions,
+                ...createPoolInstructions,
+            ],
+        }
     }
 
     /**
      * Build one transaction that creates a transfer-hook config and initializes its pool.
-     * The transaction exceeds the 1232-byte limit once the curve has 8 or more points; use `createConfigAndPoolWithFirstBuyWithTransferHook`, which returns the two transactions separately.
+     * The transaction exceeds the 1232-byte limit once the curve has 8 or more points; use `createConfigAndPoolWithFirstBuyWithTransferHook`, which returns the instructions of the two transactions separately.
      */
     async createConfigAndPoolWithTransferHook(
         params: CreateConfigAndPoolWithTransferHookParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const {
             config,
             feeClaimer,
@@ -161,8 +177,8 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction: createConfigTx, quote } =
-            await this.buildCreateConfigWithTransferHookTx({
+        const { instructions: createConfigInstructions, quote } =
+            await this.buildCreateConfigWithTransferHook({
                 configParam,
                 config,
                 feeClaimer,
@@ -172,25 +188,31 @@ export class PartnerService extends DynamicBondingCurveProgram {
                 tokenBadge,
                 transferHookProgram,
             })
-        const createPoolTx = await this.buildCreatePoolWithTransferHookTx(
-            { ...preCreatePoolParam, config, payer },
-            transferHookProgram,
-            quote
-        )
+        const createPoolInstructions =
+            await this.buildCreatePoolWithTransferHook(
+                { ...preCreatePoolParam, config: config.address, payer },
+                transferHookProgram,
+                quote
+            )
 
-        return new Transaction().add(createConfigTx, createPoolTx)
+        return {
+            instructions: [
+                ...createConfigInstructions,
+                ...createPoolInstructions,
+            ],
+        }
     }
 
     /**
      * Build the config creation and the pool creation, with the first buy
-     * appended to the pool transaction, as two transactions the caller can
-     * send separately or bundle.
+     * appended to the pool transaction, as the instructions of two
+     * transactions the caller can send separately or bundle.
      */
     async createConfigAndPoolWithFirstBuy(
         params: CreateConfigAndPoolWithFirstBuyParams
     ): Promise<{
-        createConfigTx: Transaction
-        createPoolWithFirstBuyTx: Transaction
+        createConfigInstructions: Instruction[]
+        createPoolWithFirstBuyInstructions: Instruction[]
     }> {
         const {
             config,
@@ -205,8 +227,8 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction: createConfigTx, quote } =
-            await this.buildCreateConfig2Tx({
+        const { instructions: createConfigInstructions, quote } =
+            await this.buildCreateConfig2({
                 configParam,
                 config,
                 feeClaimer,
@@ -216,34 +238,34 @@ export class PartnerService extends DynamicBondingCurveProgram {
                 tokenBadge,
                 transferFeeParameters,
             })
-        const createPoolWithFirstBuyTx = await this.buildCreatePoolTx(
-            { ...preCreatePoolParam, config, payer },
+        const createPoolWithFirstBuyInstructions = await this.buildCreatePool(
+            { ...preCreatePoolParam, config: config.address, payer },
             params.tokenType,
             quote
         )
 
-        if (firstBuyParam && firstBuyParam.buyAmount.gt(new BN(0))) {
-            createPoolWithFirstBuyTx.add(
-                await this.buildSwapBuyTx(
+        if (firstBuyParam && firstBuyParam.buyAmount > 0n) {
+            createPoolWithFirstBuyInstructions.push(
+                ...(await this.buildSwapBuy(
                     firstBuyParam,
-                    preCreatePoolParam.baseMint,
-                    config,
+                    preCreatePoolParam.baseMint.address,
+                    config.address,
                     params.tokenType,
                     quote,
                     configParam.enableFirstSwapWithMinFee
-                )
+                ))
             )
         }
 
-        return { createConfigTx, createPoolWithFirstBuyTx }
+        return { createConfigInstructions, createPoolWithFirstBuyInstructions }
     }
 
     /** createConfigAndPoolWithFirstBuy for a transfer-hook config. */
     async createConfigAndPoolWithFirstBuyWithTransferHook(
         params: CreateConfigAndPoolWithFirstBuyWithTransferHookParams
     ): Promise<{
-        createConfigTx: Transaction
-        createPoolWithFirstBuyTx: Transaction
+        createConfigInstructions: Instruction[]
+        createPoolWithFirstBuyInstructions: Instruction[]
     }> {
         const {
             config,
@@ -258,8 +280,8 @@ export class PartnerService extends DynamicBondingCurveProgram {
             ...configParam
         } = params
 
-        const { transaction: createConfigTx, quote } =
-            await this.buildCreateConfigWithTransferHookTx({
+        const { instructions: createConfigInstructions, quote } =
+            await this.buildCreateConfigWithTransferHook({
                 configParam,
                 config,
                 feeClaimer,
@@ -269,53 +291,60 @@ export class PartnerService extends DynamicBondingCurveProgram {
                 tokenBadge,
                 transferHookProgram,
             })
-        const createPoolWithFirstBuyTx =
-            await this.buildCreatePoolWithTransferHookTx(
-                { ...preCreatePoolParam, config, payer },
+        const createPoolWithFirstBuyInstructions =
+            await this.buildCreatePoolWithTransferHook(
+                { ...preCreatePoolParam, config: config.address, payer },
                 transferHookProgram,
                 quote
             )
 
-        if (firstBuyParam && firstBuyParam.buyAmount.gt(new BN(0))) {
-            createPoolWithFirstBuyTx.add(
-                await this.buildSwap2WithTransferHookBuyTx(
+        if (firstBuyParam && firstBuyParam.buyAmount > 0n) {
+            createPoolWithFirstBuyInstructions.push(
+                ...(await this.buildSwap2WithTransferHookBuy(
                     firstBuyParam,
-                    preCreatePoolParam.baseMint,
-                    config,
+                    preCreatePoolParam.baseMint.address,
+                    config.address,
                     quote,
                     configParam.enableFirstSwapWithMinFee
-                )
+                ))
             )
         }
 
-        return { createConfigTx, createPoolWithFirstBuyTx }
+        return { createConfigInstructions, createPoolWithFirstBuyInstructions }
     }
 
     async createPartnerMetadata(
         params: CreatePartnerMetadataParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { name, website, logo, feeClaimer, payer } = params
+        const { eventAuthority, program } = await this.programAccounts()
 
-        return this.program.methods
-            .createPartnerMetadata({
-                padding: new Array(96).fill(0),
-                name,
-                website,
-                logo,
-            })
-            .accountsPartial({
-                partnerMetadata: derivePartnerMetadata(feeClaimer),
-                payer,
-                feeClaimer,
-                systemProgram: SystemProgram.programId,
-            })
-            .transaction()
+        return {
+            instructions: [
+                getCreatePartnerMetadataInstruction({
+                    partnerMetadata: await derivePartnerMetadata(
+                        feeClaimer.address
+                    ),
+                    payer,
+                    feeClaimer,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                    eventAuthority,
+                    program,
+                    metadata: {
+                        padding: new Uint8Array(96),
+                        name,
+                        website,
+                        logo,
+                    },
+                }),
+            ],
+        }
     }
 
-    private async claimTradingFeeTx(
+    private async buildClaimTradingFee(
         params: ClaimPartnerTradingFeeToReceiverParams,
         transferHook: boolean
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { feeClaimer, maxBaseAmount, maxQuoteAmount } = params
         const { accounts, config, hook, preInstructions, postInstructions } =
             await this.prepareTradingFeeClaim({
@@ -329,20 +358,33 @@ export class PartnerService extends DynamicBondingCurveProgram {
         const instructionAccounts = { ...accounts, config, feeClaimer }
 
         if (!hook) {
-            return this.program.methods
-                .claimTradingFee(maxBaseAmount, maxQuoteAmount)
-                .accountsPartial(instructionAccounts)
-                .preInstructions(preInstructions)
-                .postInstructions(postInstructions)
-                .transaction()
+            return {
+                instructions: [
+                    ...preInstructions,
+                    getClaimTradingFeeInstruction({
+                        ...instructionAccounts,
+                        maxAmountA: maxBaseAmount,
+                        maxAmountB: maxQuoteAmount,
+                    }),
+                    ...postInstructions,
+                ],
+            }
         }
-        return this.program.methods
-            .claimTradingFee2(maxBaseAmount, maxQuoteAmount, hook.info)
-            .accountsPartial(instructionAccounts)
-            .remainingAccounts(hook.accounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                withRemainingAccounts(
+                    getClaimTradingFee2Instruction({
+                        ...instructionAccounts,
+                        maxAmountA: maxBaseAmount,
+                        maxAmountB: maxQuoteAmount,
+                        transferHookAccountsInfo: hook.info,
+                    }),
+                    hook.accounts
+                ),
+                ...postInstructions,
+            ],
+        }
     }
 
     /**
@@ -352,9 +394,12 @@ export class PartnerService extends DynamicBondingCurveProgram {
      */
     async claimPartnerTradingFee(
         params: ClaimPartnerTradingFeeParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(
-            { ...params, receiver: params.receiver ?? params.feeClaimer },
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(
+            {
+                ...params,
+                receiver: params.receiver ?? params.feeClaimer.address,
+            },
             false
         )
     }
@@ -362,58 +407,70 @@ export class PartnerService extends DynamicBondingCurveProgram {
     /** claimPartnerTradingFee with a required receiver. */
     async claimPartnerTradingFeeToReceiver(
         params: ClaimPartnerTradingFeeToReceiverParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(params, false)
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(params, false)
     }
 
     /** claimPartnerTradingFeeToReceiver for a pool whose base mint has a transfer hook. */
     async claimPartnerTradingFee2(
         params: ClaimPartnerTradingFeeToReceiverParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(params, true)
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(params, true)
     }
 
     async partnerWithdrawSurplus(
         params: PartnerWithdrawSurplusParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, feeClaimer } = params
         const { accounts, preInstructions, postInstructions } =
             await this.resolveWithdrawAccounts(pool, feeClaimer)
 
-        return this.program.methods
-            .partnerWithdrawSurplus()
-            .accountsPartial({ ...accounts, feeClaimer })
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                getPartnerWithdrawSurplusInstruction({
+                    ...accounts,
+                    feeClaimer,
+                }),
+                ...postInstructions,
+            ],
+        }
     }
 
     async partnerWithdrawMigrationFee(
         params: WithdrawMigrationFeeParams
-    ): Promise<Transaction> {
-        return this.buildWithdrawMigrationFeeTx(
-            'partner',
-            params.pool,
-            params.sender
-        )
+    ): Promise<{ instructions: Instruction[] }> {
+        return {
+            instructions: await this.buildWithdrawMigrationFee(
+                'partner',
+                params.pool,
+                params.sender
+            ),
+        }
     }
 
     /** Build a transaction that claims the partner pool creation fee; the config's feeClaimer signs. */
     async claimPartnerPoolCreationFee(
         params: ClaimPartnerPoolCreationFeeParams
-    ): Promise<Transaction> {
-        const { pool, feeReceiver } = params
-        const { virtualPool, poolConfigState } =
-            await this.getPoolWithConfig(pool)
+    ): Promise<{ instructions: Instruction[] }> {
+        const { pool, feeClaimer, feeReceiver } = params
+        const virtualPool = await this.state.getPool(pool)
+        if (!virtualPool) {
+            throw new Error(`Pool not found: ${pool}`)
+        }
+        const { eventAuthority, program } = await this.programAccounts()
 
-        return this.program.methods
-            .claimPartnerPoolCreationFee()
-            .accountsPartial({
-                config: virtualPool.poolState.config,
-                pool,
-                feeClaimer: poolConfigState.feeClaimer,
-                feeReceiver,
-            })
-            .transaction()
+        return {
+            instructions: [
+                getClaimPartnerPoolCreationFeeInstruction({
+                    config: virtualPool.poolState.config,
+                    pool,
+                    feeClaimer,
+                    feeReceiver,
+                    eventAuthority,
+                    program,
+                }),
+            ],
+        }
     }
 }

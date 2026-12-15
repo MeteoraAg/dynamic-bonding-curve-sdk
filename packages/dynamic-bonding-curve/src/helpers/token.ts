@@ -1,148 +1,171 @@
 import {
-    Commitment,
-    Connection,
-    PublicKey,
-    SystemProgram,
-    TransactionInstruction,
-} from '@solana/web3.js'
+    AccountRole,
+    fetchEncodedAccount,
+    fetchEncodedAccounts,
+    unwrapOption,
+    type Account,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+import { getTransferSolInstruction } from '@solana-program/system'
 import {
-    createAssociatedTokenAccountIdempotentInstruction,
-    createCloseAccountInstruction,
-    createSyncNativeInstruction,
-    ExtensionType,
-    getAccount,
-    getAssociatedTokenAddressSync,
-    getExtensionTypes,
-    getMint,
-    getTransferFeeConfig,
-    unpackMint,
-    NATIVE_MINT,
-    NATIVE_MINT_2022,
-    TOKEN_2022_PROGRAM_ID,
-    TOKEN_PROGRAM_ID,
-    TokenAccountNotFoundError,
-    TokenInvalidAccountOwnerError,
+    fetchMaybeMint,
+    findAssociatedTokenPda,
+    getCloseAccountInstruction,
+    getCreateAssociatedTokenIdempotentInstruction,
+    getSyncNativeInstructionDataEncoder,
+    TOKEN_2022_PROGRAM_ADDRESS,
+    TOKEN_PROGRAM_ADDRESS,
     type Mint,
-} from '@solana/spl-token'
-import { isZeroTransferFee } from '../math/transferFee'
+} from '@solana-program/token-2022'
+import { DEFAULT_ADDRESS, NATIVE_MINT, NATIVE_MINT_2022 } from '../constants'
+import { getTransferFeeConfig, isZeroTransferFee } from '../math/transferFee'
 import { type PoolConfig, type QuoteTransferFees, TokenType } from '../types'
+import type { DbcRpc } from './chain'
+
+export async function findAssociatedTokenAccount(
+    mint: Address,
+    owner: Address,
+    tokenProgram: Address
+): Promise<Address> {
+    const [account] = await findAssociatedTokenPda({
+        mint,
+        owner,
+        tokenProgram,
+    })
+    return account
+}
+
+/**
+ * ATAs for several (mint, owner) pairs and the create instructions for the missing ones.
+ * Off-curve owners (PDAs) are allowed.
+ */
+export async function getOrCreateATAs(
+    rpc: DbcRpc,
+    payer: TransactionSigner,
+    accounts: { mint: Address; owner: Address; tokenProgram: Address }[]
+): Promise<{ addresses: Address[]; instructions: Instruction[] }> {
+    const addresses = await Promise.all(
+        accounts.map(({ mint, owner, tokenProgram }) =>
+            findAssociatedTokenAccount(mint, owner, tokenProgram)
+        )
+    )
+    const existing = await fetchEncodedAccounts(rpc, addresses)
+
+    return {
+        addresses,
+        instructions: accounts.flatMap(({ mint, owner, tokenProgram }, i) => {
+            const account = existing[i]
+            if (account.exists && account.programAddress === tokenProgram) {
+                return []
+            }
+            return [
+                getCreateAssociatedTokenIdempotentInstruction({
+                    payer,
+                    ata: addresses[i],
+                    owner,
+                    mint,
+                    tokenProgram,
+                }),
+            ]
+        }),
+    }
+}
 
 /**
  * The owner's ATA for a mint, with an idempotent create instruction when the
  * account does not exist yet. Off-curve owners (PDAs) are allowed.
  */
-export const getOrCreateATAInstruction = async (
-    connection: Connection,
-    tokenMint: PublicKey,
-    owner: PublicKey,
-    payer: PublicKey,
-    tokenProgram: PublicKey,
-    commitment: Commitment = 'confirmed'
-): Promise<{ ataPubkey: PublicKey; ix?: TransactionInstruction }> => {
-    const toAccount = getAssociatedTokenAddressSync(
-        tokenMint,
-        owner,
-        true,
-        tokenProgram
-    )
-
-    try {
-        await getAccount(connection, toAccount, commitment, tokenProgram)
-        return { ataPubkey: toAccount }
-    } catch (e) {
-        if (
-            e instanceof TokenAccountNotFoundError ||
-            e instanceof TokenInvalidAccountOwnerError
-        ) {
-            return {
-                ataPubkey: toAccount,
-                ix: createAssociatedTokenAccountIdempotentInstruction(
-                    payer,
-                    toAccount,
-                    owner,
-                    tokenMint,
-                    tokenProgram
-                ),
-            }
-        }
-        throw e
-    }
+export async function getOrCreateATAInstruction(
+    rpc: DbcRpc,
+    tokenMint: Address,
+    owner: Address,
+    payer: TransactionSigner,
+    tokenProgram: Address
+): Promise<{ ataPubkey: Address; ix?: Instruction }> {
+    const {
+        addresses: [ataPubkey],
+        instructions: [ix],
+    } = await getOrCreateATAs(rpc, payer, [
+        { mint: tokenMint, owner, tokenProgram },
+    ])
+    return { ataPubkey, ix }
 }
 
 /** Close the owner's wrapped SOL ATA and send the lamports to receiver. */
-export function unwrapSOLInstruction(
-    owner: PublicKey,
-    receiver: PublicKey
-): TransactionInstruction {
-    return createCloseAccountInstruction(
-        getAssociatedTokenAddressSync(NATIVE_MINT, owner, true),
-        receiver,
-        owner,
-        [],
-        TOKEN_PROGRAM_ID
+export async function unwrapSOLInstruction(
+    owner: TransactionSigner,
+    receiver: Address
+): Promise<Instruction> {
+    return getCloseAccountInstruction(
+        {
+            account: await findAssociatedTokenAccount(
+                NATIVE_MINT,
+                owner.address,
+                TOKEN_PROGRAM_ADDRESS
+            ),
+            destination: receiver,
+            owner,
+        },
+        { programAddress: TOKEN_PROGRAM_ADDRESS }
     )
 }
 
 /** Transfer lamports into an existing wrapped SOL account and sync its balance. */
 export function wrapSOLInstruction(
-    from: PublicKey,
-    to: PublicKey,
+    from: TransactionSigner,
+    to: Address,
     amount: bigint
-): TransactionInstruction[] {
+): Instruction[] {
     return [
-        SystemProgram.transfer({
-            fromPubkey: from,
-            toPubkey: to,
-            lamports: amount,
-        }),
-        createSyncNativeInstruction(to),
+        getTransferSolInstruction({ source: from, destination: to, amount }),
+        // The client's SyncNative builder adds the rent sysvar, which the SPL
+        // Token program does not read.
+        {
+            programAddress: TOKEN_PROGRAM_ADDRESS,
+            accounts: [{ address: to, role: AccountRole.WRITABLE }],
+            data: getSyncNativeInstructionDataEncoder().encode({}),
+        },
     ]
 }
 
-/** Unpack a mint owned by either token program. */
-async function fetchMint(
-    connection: Connection,
-    mint: PublicKey,
-    commitment: Commitment,
-    tokenProgram?: PublicKey
-): Promise<Mint> {
-    if (tokenProgram) {
-        return getMint(connection, mint, commitment, tokenProgram)
+/** Fetch a mint owned by either token program. */
+export async function fetchMint(
+    rpc: DbcRpc,
+    address: Address
+): Promise<Account<Mint>> {
+    const mint = await fetchMaybeMint(rpc, address)
+    if (!mint.exists) {
+        throw new Error(`Mint account ${address} not found`)
     }
-    const accountInfo = await connection.getAccountInfo(mint, commitment)
-    if (!accountInfo) {
-        throw new Error(`Mint account ${mint.toBase58()} not found`)
-    }
-    return unpackMint(mint, accountInfo, accountInfo.owner)
+    return mint
 }
 
 export async function getTokenDecimals(
-    connection: Connection,
-    mintAddress: PublicKey,
-    commitment: Commitment = 'confirmed'
+    rpc: DbcRpc,
+    mintAddress: Address
 ): Promise<number> {
-    const mint = await fetchMint(connection, mintAddress, commitment)
-    return mint.decimals
+    return (await fetchMint(rpc, mintAddress)).data.decimals
 }
 
 /** The token program for a DBC token type or token flag. */
-export function getTokenProgram(tokenType: TokenType): PublicKey {
+export function getTokenProgram(tokenType: TokenType): Address {
     return tokenType === TokenType.SPLToken
-        ? TOKEN_PROGRAM_ID
-        : TOKEN_2022_PROGRAM_ID
+        ? TOKEN_PROGRAM_ADDRESS
+        : TOKEN_2022_PROGRAM_ADDRESS
 }
 
 /** The DBC token type of an existing mint, from the program that owns it. */
 export async function getTokenType(
-    connection: Connection,
-    tokenMint: PublicKey,
-    commitment: Commitment = 'confirmed'
+    rpc: DbcRpc,
+    tokenMint: Address
 ): Promise<TokenType> {
-    const accountInfo = await connection.getAccountInfo(tokenMint, commitment)
-    if (!accountInfo) {
-        throw new Error(`Mint account ${tokenMint.toBase58()} not found`)
+    const account = await fetchEncodedAccount(rpc, tokenMint)
+    if (!account.exists) {
+        throw new Error(`Mint account ${tokenMint} not found`)
     }
-    return accountInfo.owner.equals(TOKEN_PROGRAM_ID)
+    return account.programAddress === TOKEN_PROGRAM_ADDRESS
         ? TokenType.SPLToken
         : TokenType.Token2022
 }
@@ -152,21 +175,19 @@ export async function getTokenType(
  * transfer fee config authority; the program's has_transfer_fee_or_config_authority.
  */
 export function hasTransferFeeOrConfigAuthority(
-    mint: Mint,
-    currentEpoch: number
+    mint: Account<Mint>,
+    currentEpoch: bigint
 ): boolean {
     const transferFeeConfig = getTransferFeeConfig(mint)
     if (!transferFeeConfig) {
         return false
     }
-    if (
-        !transferFeeConfig.transferFeeConfigAuthority.equals(PublicKey.default)
-    ) {
+    if (transferFeeConfig.transferFeeConfigAuthority !== DEFAULT_ADDRESS) {
         return true
     }
 
     const { olderTransferFee, newerTransferFee } = transferFeeConfig
-    if (BigInt(currentEpoch) < newerTransferFee.epoch) {
+    if (currentEpoch < newerTransferFee.epoch) {
         return (
             !isZeroTransferFee(olderTransferFee) ||
             !isZeroTransferFee(newerTransferFee)
@@ -181,21 +202,22 @@ export function hasTransferFeeOrConfigAuthority(
  * transfer fee with no config authority.
  */
 export function isSupportedQuoteMint(
-    mint: Mint,
-    currentEpoch: number
+    mint: Account<Mint>,
+    currentEpoch: bigint
 ): boolean {
-    if (mint.address.equals(NATIVE_MINT_2022)) {
+    if (mint.address === NATIVE_MINT_2022) {
         throw new Error('Token-2022 native mint is not supported as quote mint')
     }
 
     const supportedExtensions = [
-        ExtensionType.MetadataPointer,
-        ExtensionType.TokenMetadata,
-        ExtensionType.TransferFeeConfig,
+        'MetadataPointer',
+        'TokenMetadata',
+        'TransferFeeConfig',
     ]
+    const extensions = unwrapOption(mint.data.extensions) ?? []
     return (
-        getExtensionTypes(mint.tlvData).every((extension) =>
-            supportedExtensions.includes(extension)
+        extensions.every((extension) =>
+            supportedExtensions.includes(extension.__kind)
         ) && !hasTransferFeeOrConfigAuthority(mint, currentEpoch)
     )
 }
@@ -207,61 +229,24 @@ export function isSupportedQuoteMint(
  * since neither side can then carry a transfer fee.
  */
 export async function getSwapQuoteTransferFees(
-    connection: Connection,
+    rpc: DbcRpc,
     config: Pick<PoolConfig, 'quoteMint' | 'quoteTokenFlag'>,
-    options: { commitment?: Commitment; baseMint?: PublicKey } = {}
+    options: { baseMint?: Address } = {}
 ): Promise<QuoteTransferFees> {
-    const commitment = options.commitment ?? 'confirmed'
     const quoteIsToken2022 = config.quoteTokenFlag === TokenType.Token2022
     if (!quoteIsToken2022 && !options.baseMint) {
         return {}
     }
 
     const [epochInfo, quoteMint, baseMint] = await Promise.all([
-        connection.getEpochInfo(commitment),
-        quoteIsToken2022
-            ? fetchMint(
-                  connection,
-                  config.quoteMint,
-                  commitment,
-                  TOKEN_2022_PROGRAM_ID
-              )
-            : undefined,
-        options.baseMint
-            ? fetchMint(connection, options.baseMint, commitment)
-            : undefined,
+        rpc.getEpochInfo().send(),
+        quoteIsToken2022 ? fetchMint(rpc, config.quoteMint) : undefined,
+        options.baseMint ? fetchMint(rpc, options.baseMint) : undefined,
     ])
 
     return {
         ...(quoteMint ? { quoteMint } : {}),
         ...(baseMint ? { baseMint } : {}),
         currentEpoch: epochInfo.epoch,
-    }
-}
-
-/** ATAs for several (mint, owner) pairs and the create instructions for the missing ones. */
-export async function getOrCreateATAs(
-    connection: Connection,
-    payer: PublicKey,
-    accounts: { mint: PublicKey; owner: PublicKey; tokenProgram: PublicKey }[],
-    commitment: Commitment = 'confirmed'
-): Promise<{ addresses: PublicKey[]; instructions: TransactionInstruction[] }> {
-    const results = await Promise.all(
-        accounts.map(({ mint, owner, tokenProgram }) =>
-            getOrCreateATAInstruction(
-                connection,
-                mint,
-                owner,
-                payer,
-                tokenProgram,
-                commitment
-            )
-        )
-    )
-    return {
-        addresses: results.map((result) => result.ataPubkey),
-        instructions: results.flatMap((result) =>
-            result.ix ? [result.ix] : []
-        ),
     }
 }
