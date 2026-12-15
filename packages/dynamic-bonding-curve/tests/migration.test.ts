@@ -13,7 +13,9 @@ import {
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
     NATIVE_MINT,
+    VAULT_PROGRAM_ID,
 } from '../src'
+import { deriveVaultPdas } from '../src/helpers/pda'
 import { buildTestCurveConfig, fundSol } from './utils/common'
 import { createSvmRpc } from './utils/rpc'
 import { initializeSVM, sendTransaction } from './utils/svm'
@@ -126,6 +128,22 @@ describe(
                 payer: poolCreator,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
+        })
+
+        test('migrateToDammV1 initializes a vault whose address holds lamports and no data', async () => {
+            const { vaultPda } = await deriveVaultPdas(baseMint.address)
+            fundSol(svm, vaultPda)
+
+            const tx = await dbcClient.migration.migrateToDammV1({
+                pool,
+                dammConfig: dammV1Config,
+                payer: poolCreator,
+            })
+            expect(
+                tx.instructions.filter(
+                    (ix) => ix.programAddress === VAULT_PROGRAM_ID
+                )
+            ).toHaveLength(2)
         })
 
         test('lockDammV1LpToken builds transactions for creator and partner', async () => {

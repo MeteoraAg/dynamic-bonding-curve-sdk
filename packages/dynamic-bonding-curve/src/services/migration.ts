@@ -16,7 +16,7 @@ import {
     TOKEN_PROGRAM_ADDRESS,
 } from '@solana-program/token-2022'
 import { DynamicBondingCurveProgram } from './program'
-import { fetchMaybeVault } from '../generated/dynamic-vault'
+import { getVaultDecoder } from '../generated/dynamic-vault'
 import {
     getCreateLockerInstruction,
     getMigrateMeteoraDammClaimLpTokenInstruction,
@@ -281,13 +281,18 @@ export class MigrationService extends DynamicBondingCurveProgram {
             mints.map((mint) => deriveVaultPdas(mint))
         )
         const accounts = await Promise.all(
-            pdas.map(({ vaultPda }) => fetchMaybeVault(this.rpc, vaultPda))
+            pdas.map(({ vaultPda }) => fetchEncodedAccount(this.rpc, vaultPda))
         )
         const preInstructions: Instruction[] = []
         const vaults = []
         for (const [i, mint] of mints.entries()) {
             const account = accounts[i]
-            if (!account.exists) {
+            // A vault address that holds lamports and no data is not initialized yet.
+            const vault =
+                account.exists && account.data.length > 0
+                    ? getVaultDecoder().decode(account.data)
+                    : null
+            if (!vault) {
                 preInstructions.push(
                     createInitializePermissionlessDynamicVaultIx(
                         mint,
@@ -299,9 +304,7 @@ export class MigrationService extends DynamicBondingCurveProgram {
             vaults.push({
                 vault: pdas[i].vaultPda,
                 tokenVault: pdas[i].tokenVaultPda,
-                lpMint: account.exists
-                    ? account.data.lpMint
-                    : pdas[i].lpMintPda,
+                lpMint: vault ? vault.lpMint : pdas[i].lpMintPda,
             })
         }
         return { vaults, preInstructions }

@@ -7,6 +7,7 @@ import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
     deriveDbcPoolAddress,
+    deriveDbcPoolMetadata,
     DynamicBondingCurveClient,
     NATIVE_MINT,
 } from '../src'
@@ -106,5 +107,12 @@ describe('metadata endpoints', { timeout: 60000 }, () => {
         const metadata = await dbcClient.state.getPoolMetadata(pool)
         expect(metadata?.name).toBe('Pool Name')
         expect(metadata?.virtualPool).toBe(pool)
+    })
+
+    test('getPoolMetadata returns null for an address that holds lamports and no data', async () => {
+        const freshPool = (await generateKeyPairSigner()).address
+        fundSol(svm, await deriveDbcPoolMetadata(freshPool))
+
+        expect(await dbcClient.state.getPoolMetadata(freshPool)).toBeNull()
     })
 })

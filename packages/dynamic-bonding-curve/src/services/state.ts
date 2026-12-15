@@ -21,14 +21,14 @@ import {
 } from '../helpers'
 import {
     CONFIG_WITH_TRANSFER_HOOK_DISCRIMINATOR,
-    fetchMaybeMeteoraDammMigrationMetadata,
-    fetchMaybePartnerMetadata,
-    fetchMaybeTokenBadge,
-    fetchMaybeVirtualPoolMetadata,
     getConfigWithTransferHookDecoder,
+    getMeteoraDammMigrationMetadataDecoder,
+    getPartnerMetadataDecoder,
     getPoolConfigDecoder,
+    getTokenBadgeDecoder,
     getTransferHookPoolDecoder,
     getVirtualPoolDecoder,
+    getVirtualPoolMetadataDecoder,
     POOL_CONFIG_DISCRIMINATOR,
     TRANSFER_HOOK_POOL_DISCRIMINATOR,
     VIRTUAL_POOL_DISCRIMINATOR,
@@ -120,6 +120,17 @@ export class StateService {
             publicKey: pubkey,
             account: decoder.decode(getBase64Encoder().encode(account.data[0])),
         }))
+    }
+
+    // An address that holds lamports and no data has no account yet.
+    private async fetchAccount<T>(
+        address: Address,
+        decoder: Decoder<T>
+    ): Promise<T | null> {
+        const account = await fetchEncodedAccount(this.rpc, address)
+        return account.exists && account.data.length > 0
+            ? decoder.decode(account.data)
+            : null
     }
 
     private async fetchVirtualPools(
@@ -350,22 +361,20 @@ export class StateService {
     async getPoolMetadata(
         poolAddress: Address
     ): Promise<VirtualPoolMetadata | null> {
-        const metadata = await fetchMaybeVirtualPoolMetadata(
-            this.rpc,
-            await deriveDbcPoolMetadata(poolAddress)
+        return this.fetchAccount(
+            await deriveDbcPoolMetadata(poolAddress),
+            getVirtualPoolMetadataDecoder()
         )
-        return metadata.exists ? metadata.data : null
     }
 
     /** The metadata created with createPartnerMetadata for a fee claimer, or null when there is none. */
     async getPartnerMetadata(
         partnerAddress: Address
     ): Promise<PartnerMetadata | null> {
-        const metadata = await fetchMaybePartnerMetadata(
-            this.rpc,
-            await derivePartnerMetadata(partnerAddress)
+        return this.fetchAccount(
+            await derivePartnerMetadata(partnerAddress),
+            getPartnerMetadataDecoder()
         )
-        return metadata.exists ? metadata.data : null
     }
 
     /**
@@ -516,18 +525,16 @@ export class StateService {
     async getDammV1MigrationMetadata(
         poolAddress: Address
     ): Promise<MeteoraDammMigrationMetadata | null> {
-        const metadata = await fetchMaybeMeteoraDammMigrationMetadata(
-            this.rpc,
-            await deriveDammV1MigrationMetadataAddress(poolAddress)
+        return this.fetchAccount(
+            await deriveDammV1MigrationMetadataAddress(poolAddress),
+            getMeteoraDammMigrationMetadataDecoder()
         )
-        return metadata.exists ? metadata.data : null
     }
 
     async getTokenBadge(tokenMint: Address): Promise<TokenBadge | null> {
-        const tokenBadge = await fetchMaybeTokenBadge(
-            this.rpc,
-            await deriveTokenBadgeAddress(tokenMint)
+        return this.fetchAccount(
+            await deriveTokenBadgeAddress(tokenMint),
+            getTokenBadgeDecoder()
         )
-        return tokenBadge.exists ? tokenBadge.data : null
     }
 }
