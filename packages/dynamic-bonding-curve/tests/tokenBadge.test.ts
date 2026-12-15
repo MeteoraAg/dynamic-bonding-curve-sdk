@@ -1,20 +1,25 @@
-import { Keypair, PublicKey } from '@solana/web3.js'
+import {
+    AccountRole,
+    generateKeyPairSigner,
+    getAddressEncoder,
+    getProgramDerivedAddress,
+} from '@solana/kit'
 import { expect, test, describe } from 'vitest'
-import { NATIVE_MINT } from '@solana/spl-token'
 import {
     deriveTokenBadgeAddress,
     getTokenBadgeRemainingAccounts,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+    NATIVE_MINT,
 } from '../src'
 
 describe('token badge helpers', () => {
-    test('deriveTokenBadgeAddress matches the token_badge PDA', () => {
-        const [expected] = PublicKey.findProgramAddressSync(
-            [Buffer.from('token_badge'), NATIVE_MINT.toBuffer()],
-            DYNAMIC_BONDING_CURVE_PROGRAM_ID
-        )
+    test('deriveTokenBadgeAddress matches the token_badge PDA', async () => {
+        const [expected] = await getProgramDerivedAddress({
+            programAddress: DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+            seeds: ['token_badge', getAddressEncoder().encode(NATIVE_MINT)],
+        })
 
-        expect(deriveTokenBadgeAddress(NATIVE_MINT).equals(expected)).toBe(true)
+        expect(await deriveTokenBadgeAddress(NATIVE_MINT)).toBe(expected)
     })
 
     test('getTokenBadgeRemainingAccounts is empty when omitted', () => {
@@ -22,13 +27,12 @@ describe('token badge helpers', () => {
         expect(getTokenBadgeRemainingAccounts(undefined)).toEqual([])
     })
 
-    test('getTokenBadgeRemainingAccounts returns a read-only remaining account', () => {
-        const tokenBadge = Keypair.generate().publicKey
+    test('getTokenBadgeRemainingAccounts returns a read-only remaining account', async () => {
+        const tokenBadge = (await generateKeyPairSigner()).address
         expect(getTokenBadgeRemainingAccounts(tokenBadge)).toEqual([
             {
-                pubkey: tokenBadge,
-                isSigner: false,
-                isWritable: false,
+                address: tokenBadge,
+                role: AccountRole.READONLY,
             },
         ])
     })

@@ -4,7 +4,6 @@ import {
     TokenDecimal,
     createSqrtPrices,
 } from '../src'
-import BN from 'bn.js'
 import { curveBaseParams } from './utils/curve'
 
 describe('buildCurveWithCustomSqrtPrices', () => {
@@ -51,9 +50,10 @@ describe('buildCurveWithCustomSqrtPrices', () => {
         const liquidity1 = config.curve[1].liquidity
 
         // Allow for some rounding difference
-        const diff = liquidity0.sub(liquidity1).abs()
-        const tolerance = liquidity0.divn(1000) // 0.1% tolerance
-        expect(diff.lte(tolerance)).toBe(true)
+        const difference = liquidity0 - liquidity1
+        const diff = difference < 0n ? -difference : difference
+        const tolerance = liquidity0 / 1000n // 0.1% tolerance
+        expect(diff <= tolerance).toBe(true)
     })
 
     it('should respect custom liquidity weights', () => {
@@ -75,8 +75,7 @@ describe('buildCurveWithCustomSqrtPrices', () => {
         const liquidity1 = config.curve[1].liquidity
 
         // First segment should have approximately 2x the liquidity
-        const ratio =
-            new BN(liquidity0).muln(100).div(liquidity1).toNumber() / 100
+        const ratio = Number((liquidity0 * 100n) / liquidity1) / 100
         expect(ratio).toBeGreaterThan(1.9)
         expect(ratio).toBeLessThan(2.1)
     })
@@ -176,7 +175,7 @@ describe('buildCurveWithCustomSqrtPrices', () => {
             sqrtPrices,
         })
 
-        expect(config.migrationQuoteThreshold.gt(new BN(0))).toBe(true)
+        expect(config.migrationQuoteThreshold > 0n).toBe(true)
     })
 
     it('should handle non-uniform price spacing', () => {
@@ -196,7 +195,7 @@ describe('buildCurveWithCustomSqrtPrices', () => {
         expect(config.curve.length).toBe(3)
         // Each segment should have positive liquidity
         config.curve.forEach((segment) => {
-            expect(segment.liquidity.gt(new BN(0))).toBe(true)
+            expect(segment.liquidity > 0n).toBe(true)
         })
     })
 
@@ -214,7 +213,7 @@ describe('buildCurveWithCustomSqrtPrices', () => {
         })
 
         expect(config.curve.length).toBe(2)
-        expect(config.sqrtStartPrice.gt(new BN(0))).toBe(true)
+        expect(config.sqrtStartPrice > 0n).toBe(true)
     })
 
     it('should work with larger prices', () => {
@@ -231,7 +230,7 @@ describe('buildCurveWithCustomSqrtPrices', () => {
         })
 
         expect(config.curve.length).toBe(2)
-        expect(config.migrationQuoteThreshold.gt(new BN(0))).toBe(true)
+        expect(config.migrationQuoteThreshold > 0n).toBe(true)
     })
 
     it('should have consistent total supply calculation', () => {

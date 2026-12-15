@@ -1,6 +1,6 @@
-import { Connection, Keypair, PublicKey } from '@solana/web3.js'
+import { generateKeyPairSigner, type Account } from '@solana/kit'
+import { fetchMint, type Mint } from '@solana-program/token-2022'
 import { expect, test, describe } from 'vitest'
-import BN from 'bn.js'
 import {
     constantProductBaseFromQuote,
     getMigrationBaseToken,
@@ -13,6 +13,7 @@ import {
     buildCurve,
     calculateTransferFeeExcludedAmount,
     calculateTransferFeeIncludedAmount,
+    DEFAULT_ADDRESS,
     DynamicBondingCurveClient,
     getSwapQuoteTransferFees,
     MigratedCollectFeeMode,
@@ -33,18 +34,17 @@ import {
     type QuoteVirtualPool,
     SwapMode,
 } from '../src'
-import { getMint, TOKEN_2022_PROGRAM_ID, type Mint } from '@solana/spl-token'
 import { MAX_BASE_TRANSFER_FEE_BPS, U64_MAX } from '../src/constants'
 import { swapQuoteExactIn } from '../src/math/swapQuote'
-import {
-    buildTransferFeeQuoteCurveConfig,
-    fundSol,
-    LOCALNET_RPC_URL,
-} from './utils/common'
+import { buildTransferFeeQuoteCurveConfig } from './utils/common'
 import { curveBaseParams } from './utils/curve'
+import { createSvmRpc } from './utils/rpc'
+import { createAndFundWallet, initializeSVM } from './utils/svm'
 import { createTransferFeeQuoteMint } from './utils/tokenBadgeFlow'
 
 const baseCurve = buildTransferFeeQuoteCurveConfig()
+const feeClaimer = (await generateKeyPairSigner()).address
+const leftoverReceiver = (await generateKeyPairSigner()).address
 
 describe('transfer fee math', () => {
     const transferFee = {
@@ -55,36 +55,36 @@ describe('transfer fee math', () => {
     test('excludes the fee from an included amount', () => {
         const result = calculateTransferFeeExcludedAmount(
             transferFee,
-            new BN(1_000_000)
+            1_000_000n
         )
-        expect(result.transferFee.eqn(10_000)).toBe(true)
-        expect(result.amount.eqn(990_000)).toBe(true)
+        expect(result.transferFee).toBe(10_000n)
+        expect(result.amount).toBe(990_000n)
     })
 
     test('caps the fee at maximumFee', () => {
         const result = calculateTransferFeeExcludedAmount(
-            { transferFeeBasisPoints: 100, maximumFee: new BN(1) },
-            new BN(1_000_000)
+            { transferFeeBasisPoints: 100, maximumFee: 1n },
+            1_000_000n
         )
-        expect(result.transferFee.eqn(1)).toBe(true)
-        expect(result.amount.eqn(999_999)).toBe(true)
+        expect(result.transferFee).toBe(1n)
+        expect(result.amount).toBe(999_999n)
     })
 
     test('grosses an excluded amount back up and verifies the inverse', () => {
         const excluded = calculateTransferFeeExcludedAmount(
             transferFee,
-            new BN(1_000_000)
+            1_000_000n
         )
         const included = calculateTransferFeeIncludedAmount(
             transferFee,
             excluded.amount
         )
-        expect(included.transferFee.eq(excluded.transferFee)).toBe(true)
+        expect(included.transferFee).toBe(excluded.transferFee)
         const checked = calculateTransferFeeExcludedAmount(
             transferFee,
             included.amount
         )
-        expect(checked.amount.eq(excluded.amount)).toBe(true)
+        expect(checked.amount).toBe(excluded.amount)
     })
 
     test('rejects an included amount above u64', () => {
@@ -93,45 +93,41 @@ describe('transfer fee math', () => {
         ).toThrow('Math operation overflow')
         expect(() =>
             calculateTransferFeeIncludedAmount(
-                { transferFeeBasisPoints: 10_000, maximumFee: new BN(1) },
+                { transferFeeBasisPoints: 10_000, maximumFee: 1n },
                 U64_MAX
             )
         ).toThrow('Math operation overflow')
     })
 
     test('treats a zero maximum fee as no fee', () => {
-        const amount = new BN(1_000_000)
+        const amount = 1_000_000n
         const transferFee = {
             transferFeeBasisPoints: 100,
-            maximumFee: new BN(0),
+            maximumFee: 0n,
         }
         expect(isZeroTransferFee(transferFee)).toBe(true)
         expect(
-            calculateTransferFeeExcludedAmount(transferFee, amount).amount.eq(
-                amount
-            )
-        ).toBe(true)
+            calculateTransferFeeExcludedAmount(transferFee, amount).amount
+        ).toBe(amount)
         expect(
-            calculateTransferFeeIncludedAmount(transferFee, amount).amount.eq(
-                amount
-            )
-        ).toBe(true)
+            calculateTransferFeeIncludedAmount(transferFee, amount).amount
+        ).toBe(amount)
     })
 
     test('leaves the amount unchanged when there is no fee', () => {
-        const amount = new BN(123)
-        expect(
-            calculateTransferFeeExcludedAmount(null, amount).amount.eq(amount)
-        ).toBe(true)
-        expect(
-            calculateTransferFeeIncludedAmount(null, amount).amount.eq(amount)
-        ).toBe(true)
+        const amount = 123n
+        expect(calculateTransferFeeExcludedAmount(null, amount).amount).toBe(
+            amount
+        )
+        expect(calculateTransferFeeIncludedAmount(null, amount).amount).toBe(
+            amount
+        )
     })
 })
 
 describe('compounding migration deposit', () => {
-    const sqrtPrice = new BN('583337266871351588')
-    const quoteAmount = new BN('50000000000')
+    const sqrtPrice = 583337266871351588n
+    const quoteAmount = 50000000000n
 
     test('uses constant product for a compounding migration base', () => {
         const base = getMigrationBaseToken(
@@ -140,9 +136,7 @@ describe('compounding migration deposit', () => {
             MigrationOption.MET_DAMM_V2,
             MigratedCollectFeeMode.Compounding
         )
-        expect(
-            base.eq(constantProductBaseFromQuote(quoteAmount, sqrtPrice))
-        ).toBe(true)
+        expect(base).toBe(constantProductBaseFromQuote(quoteAmount, sqrtPrice))
     })
 
     test('accepts a deposit whose price stays within 1% after the base fee', () => {
@@ -166,19 +160,19 @@ describe('compounding migration deposit', () => {
 
     test('rounds the scaled base up so the deposit price stays at or below the budget', () => {
         const [depositBase, depositQuote] = getMigrationDepositAmounts(
-            new BN(10),
-            new BN(3),
-            new BN(10),
-            new BN(1)
+            10n,
+            3n,
+            10n,
+            1n
         )
-        expect(depositBase.eqn(4)).toBe(true)
-        expect(depositQuote.eqn(1)).toBe(true)
+        expect(depositBase).toBe(4n)
+        expect(depositQuote).toBe(1n)
     })
 
     test('rejects a compounding deposit below dead liquidity', () => {
         expect(() =>
             validateCompoundingMigrationDeposit({
-                migrationQuoteThreshold: new BN(1),
+                migrationQuoteThreshold: 1n,
                 migrationFeePercentage: 0,
                 migrationSqrtPrice: sqrtPrice,
             })
@@ -189,59 +183,55 @@ describe('compounding migration deposit', () => {
 describe('transfer fee migration position split', () => {
     test('uses the configured percentage instead of the rounded bucket total', () => {
         const split = getTransferFeeMigrationPositionSplit({
-            distributableLiquidity: new BN(199),
+            distributableLiquidity: 199n,
             partnerLiquidityPercentage: 1,
             partnerPermanentLockedLiquidityPercentage: 1,
             partnerVestingPercentage: 1,
         })
-        const roundedBucketTotal = new BN(199).muln(1).divn(100).muln(3)
+        const roundedBucketTotal = ((199n * 1n) / 100n) * 3n
 
         expect(split.secondPosition).toBe('partner')
-        expect(split.numerator.eqn(30_000_000)).toBe(true)
-        expect(split.secondPositionLiquidity.eqn(5)).toBe(true)
-        expect(roundedBucketTotal.eqn(3)).toBe(true)
+        expect(split.numerator).toBe(30_000_000n)
+        expect(split.secondPositionLiquidity).toBe(5n)
+        expect(roundedBucketTotal).toBe(3n)
     })
 
     test('splits the creator side when the partner holds more liquidity', () => {
         const split = getTransferFeeMigrationPositionSplit({
-            distributableLiquidity: new BN(199),
+            distributableLiquidity: 199n,
             partnerLiquidityPercentage: 60,
             partnerPermanentLockedLiquidityPercentage: 0,
             partnerVestingPercentage: 0,
         })
 
         expect(split.secondPosition).toBe('creator')
-        expect(split.numerator.eq(new BN('400000000'))).toBe(true)
-        expect(split.secondPositionLiquidity.eqn(79)).toBe(true)
+        expect(split.numerator).toBe(400000000n)
+        expect(split.secondPositionLiquidity).toBe(79n)
     })
 
     test('splits the partner side when the two sides are equal', () => {
         const split = getTransferFeeMigrationPositionSplit({
-            distributableLiquidity: new BN(100),
+            distributableLiquidity: 100n,
             partnerLiquidityPercentage: 50,
             partnerPermanentLockedLiquidityPercentage: 0,
             partnerVestingPercentage: 0,
         })
 
         expect(split.secondPosition).toBe('partner')
-        expect(split.secondPositionLiquidity.eqn(50)).toBe(true)
+        expect(split.secondPositionLiquidity).toBe(50n)
     })
 })
 
 describe('transfer fee quotes', () => {
-    const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
-    const client = new DynamicBondingCurveClient(connection, 'confirmed')
-    const amountIn = new BN(1_000_000_000)
+    const svm = initializeSVM()
+    const rpc = createSvmRpc(svm)
+    const client = new DynamicBondingCurveClient(rpc)
+    const amountIn = 1_000_000_000n
 
     test('charges the Token-2022 quote mint fee before the config exists', async () => {
-        const payer = Keypair.generate()
-        await fundSol(connection, payer.publicKey)
-        const quoteMint = await createTransferFeeQuoteMint(
-            connection,
-            payer,
-            100
-        )
-        const transferFees = await getSwapQuoteTransferFees(connection, {
+        const payer = await createAndFundWallet(svm)
+        const quoteMint = await createTransferFeeQuoteMint(svm, payer, 100)
+        const transferFees = await getSwapQuoteTransferFees(rpc, {
             quoteMint,
             quoteTokenFlag: TokenType.Token2022,
         })
@@ -258,12 +248,13 @@ describe('transfer fee quotes', () => {
             { transferFeeBasisPoints: 100, maximumFee: U64_MAX },
             amountIn
         )
-        expect(quote.includedTransferFeeAmountIn.eq(amountIn)).toBe(true)
-        expect(quote.includedFeeInputAmount.eq(amountAfterFee)).toBe(true)
+        expect(quote.includedTransferFeeAmountIn).toBe(amountIn)
+        expect(quote.includedFeeInputAmount).toBe(amountAfterFee)
     })
 
-    test('rejects a mint address where a decoded Mint is expected', () => {
-        const address = Keypair.generate().publicKey as unknown as Mint
+    test('rejects a mint address where a decoded Mint is expected', async () => {
+        const address = (await generateKeyPairSigner())
+            .address as unknown as Account<Mint>
 
         expect(() =>
             client.pool.getQuoteFromInputAmount({
@@ -272,7 +263,7 @@ describe('transfer fee quotes', () => {
                 amountIn,
                 quoteTokenFlag: TokenType.Token2022,
                 quoteMint: address,
-                currentEpoch: 0,
+                currentEpoch: 0n,
             })
         ).toThrow('quoteMint must be the decoded Mint account')
         expect(() =>
@@ -281,7 +272,7 @@ describe('transfer fee quotes', () => {
                 swapBaseForQuote: false,
                 amountOut: amountIn,
                 baseMint: address,
-                currentEpoch: 0,
+                currentEpoch: 0n,
             })
         ).toThrow('baseMint must be the decoded Mint account')
     })
@@ -299,17 +290,17 @@ describe('transfer fee quotes', () => {
             baseTransferFeeBasisPoints: 250,
         })
 
-        expect(withFee.includedFeeInputAmount.eq(amountIn)).toBe(true)
-        expect(withFee.includedTransferFeeAmountIn.eq(amountIn)).toBe(true)
+        expect(withFee.includedFeeInputAmount).toBe(amountIn)
+        expect(withFee.includedTransferFeeAmountIn).toBe(amountIn)
         expect(
-            withFee.excludedTransferFeeAmountOut.lt(withFee.outputAmount)
+            withFee.excludedTransferFeeAmountOut < withFee.outputAmount
         ).toBe(true)
-        expect(
-            withFee.excludedTransferFeeAmountOut.lt(noFee.outputAmount)
-        ).toBe(true)
-        expect(
-            withFee.minimumAmountOut!.eq(withFee.excludedTransferFeeAmountOut)
-        ).toBe(true)
+        expect(withFee.excludedTransferFeeAmountOut < noFee.outputAmount).toBe(
+            true
+        )
+        expect(withFee.minimumAmountOut).toBe(
+            withFee.excludedTransferFeeAmountOut
+        )
     })
 
     test('exact out round trips through the base transfer fee', () => {
@@ -332,30 +323,26 @@ describe('transfer fee quotes', () => {
             baseTransferFeeBasisPoints: 250,
         })
 
+        expect(exactOut.excludedTransferFeeAmountOut).toBe(
+            exactIn.excludedTransferFeeAmountOut
+        )
         expect(
-            exactOut.excludedTransferFeeAmountOut.eq(
+            roundTrip.excludedTransferFeeAmountOut >=
                 exactIn.excludedTransferFeeAmountOut
-            )
-        ).toBe(true)
-        expect(
-            roundTrip.excludedTransferFeeAmountOut.gte(
-                exactIn.excludedTransferFeeAmountOut
-            )
         ).toBe(true)
     })
 
     async function decodedTransferFeeMint(
         transferFeeBasisPoints: number
-    ): Promise<Mint> {
-        const payer = Keypair.generate()
-        await fundSol(connection, payer.publicKey)
+    ): Promise<Account<Mint>> {
+        const payer = await createAndFundWallet(svm)
         const address = await createTransferFeeQuoteMint(
-            connection,
+            svm,
             payer,
             transferFeeBasisPoints,
             null
         )
-        return getMint(connection, address, 'confirmed', TOKEN_2022_PROGRAM_ID)
+        return fetchMint(rpc, address)
     }
 
     const baseFee250 = { transferFeeBasisPoints: 250, maximumFee: U64_MAX }
@@ -371,9 +358,9 @@ describe('transfer fee quotes', () => {
             poolState: {
                 sqrtPrice: buy.nextSqrtPrice,
                 quoteReserve: amountIn,
-                activationPoint: new BN(0),
+                activationPoint: 0n,
                 hasSwap: 1,
-                volatilityTracker: { volatilityAccumulator: new BN(0) },
+                volatilityTracker: { volatilityAccumulator: 0n },
             },
         }
     }
@@ -399,7 +386,7 @@ describe('transfer fee quotes', () => {
     }
 
     test('a sell with a base transfer fee swaps only what the pool receives after the fee', () => {
-        const sellAmount = new BN(10_000_000)
+        const sellAmount = 10_000_000n
         const sell = (transferFees?: { baseTransferFeeBasisPoints: number }) =>
             swapQuoteExactIn(
                 poolAfterBuy(),
@@ -408,7 +395,7 @@ describe('transfer fee quotes', () => {
                 sellAmount,
                 0,
                 false,
-                new BN(0),
+                0n,
                 false,
                 transferFees
             )
@@ -424,21 +411,19 @@ describe('transfer fee quotes', () => {
             receivedByPool,
             0,
             false,
-            new BN(0),
+            0n,
             false
         )
 
-        expect(withFee.includedTransferFeeAmountIn.eq(sellAmount)).toBe(true)
-        expect(withFee.includedFeeInputAmount.eq(receivedByPool)).toBe(true)
-        expect(withFee.outputAmount.eq(noFeeOnReceived.outputAmount)).toBe(true)
-        expect(withFee.outputAmount.lt(sell().outputAmount)).toBe(true)
-        expect(
-            withFee.excludedTransferFeeAmountOut.eq(withFee.outputAmount)
-        ).toBe(true)
+        expect(withFee.includedTransferFeeAmountIn).toBe(sellAmount)
+        expect(withFee.includedFeeInputAmount).toBe(receivedByPool)
+        expect(withFee.outputAmount).toBe(noFeeOnReceived.outputAmount)
+        expect(withFee.outputAmount < sell().outputAmount).toBe(true)
+        expect(withFee.excludedTransferFeeAmountOut).toBe(withFee.outputAmount)
     })
 
     test('a partial-fill buy keeps the quote input and nets the base fee from the output', () => {
-        const hugeAmountIn = new BN(1_000_000_000_000_000)
+        const hugeAmountIn = 1_000_000_000_000_000n
         const partial = client.pool.getQuoteFromInputAmount({
             config: baseCurve,
             swapBaseForQuote: false,
@@ -451,20 +436,20 @@ describe('transfer fee quotes', () => {
             partial.outputAmount
         )
 
-        expect(partial.includedTransferFeeAmountIn.lt(hugeAmountIn)).toBe(true)
+        expect(partial.includedTransferFeeAmountIn < hugeAmountIn).toBe(true)
         expect(
-            partial.excludedTransferFeeAmountOut.lt(partial.outputAmount)
+            partial.excludedTransferFeeAmountOut < partial.outputAmount
         ).toBe(true)
-        expect(partial.excludedTransferFeeAmountOut.eq(netOutput)).toBe(true)
-        expect(partial.minimumAmountOut!.eq(netOutput)).toBe(true)
+        expect(partial.excludedTransferFeeAmountOut).toBe(netOutput)
+        expect(partial.minimumAmountOut).toBe(netOutput)
     })
 
     test('a decoded baseMint takes precedence over baseTransferFeeBasisPoints', async () => {
         const baseMint = await decodedTransferFeeMint(300)
         const quote = (transferFees: {
-            baseMint?: Mint
+            baseMint?: Account<Mint>
             baseTransferFeeBasisPoints?: number
-            currentEpoch?: number
+            currentEpoch?: bigint
         }) =>
             client.pool.getQuoteFromInputAmount({
                 config: baseCurve,
@@ -475,29 +460,24 @@ describe('transfer fee quotes', () => {
 
         const both = quote({
             baseMint,
-            currentEpoch: 0,
+            currentEpoch: 0n,
             baseTransferFeeBasisPoints: 100,
         })
-        const mintOnly = quote({ baseMint, currentEpoch: 0 })
+        const mintOnly = quote({ baseMint, currentEpoch: 0n })
         const basisPointsOnly = quote({ baseTransferFeeBasisPoints: 100 })
 
+        expect(both.excludedTransferFeeAmountOut).toBe(
+            mintOnly.excludedTransferFeeAmountOut
+        )
+        expect(both.excludedTransferFeeAmountOut).toBe(
+            calculateTransferFeeExcludedAmount(
+                { transferFeeBasisPoints: 300, maximumFee: U64_MAX },
+                both.outputAmount
+            ).amount
+        )
         expect(
-            both.excludedTransferFeeAmountOut.eq(
-                mintOnly.excludedTransferFeeAmountOut
-            )
-        ).toBe(true)
-        expect(
-            both.excludedTransferFeeAmountOut.eq(
-                calculateTransferFeeExcludedAmount(
-                    { transferFeeBasisPoints: 300, maximumFee: U64_MAX },
-                    both.outputAmount
-                ).amount
-            )
-        ).toBe(true)
-        expect(
-            both.excludedTransferFeeAmountOut.lt(
+            both.excludedTransferFeeAmountOut <
                 basisPointsOnly.excludedTransferFeeAmountOut
-            )
         ).toBe(true)
     })
 
@@ -508,13 +488,11 @@ describe('transfer fee quotes', () => {
             swapBaseForQuote: false,
             amountIn,
             baseMint,
-            currentEpoch: 0,
+            currentEpoch: 0n,
             baseTransferFeeBasisPoints: 250,
         })
 
-        expect(quote.excludedTransferFeeAmountOut.eq(quote.outputAmount)).toBe(
-            true
-        )
+        expect(quote.excludedTransferFeeAmountOut).toBe(quote.outputAmount)
     })
 
     test('a decoded baseMint or quoteMint needs currentEpoch', async () => {
@@ -547,8 +525,9 @@ describe('transfer fee quotes', () => {
         ).toThrow('currentEpoch is required to quote a transfer fee')
     })
 
-    test('a Token-2022 quote mint requires quoteMint', () => {
-        const quoteMint = Keypair.generate().publicKey
+    test('a Token-2022 quote mint requires quoteMint', async () => {
+        const quoteMint = (await generateKeyPairSigner()).address
+        const otherMint = (await generateKeyPairSigner()).address
         const config = {
             quoteMint,
             quoteTokenFlag: TokenType.Token2022,
@@ -561,10 +540,9 @@ describe('transfer fee quotes', () => {
         expect(() =>
             resolveSwapTransferFees(config, false, {
                 quoteMint: {
-                    address: Keypair.generate().publicKey,
-                    tlvData: Buffer.alloc(0),
-                } as Mint,
-                currentEpoch: 0,
+                    address: otherMint,
+                } as Account<Mint>,
+                currentEpoch: 0n,
             })
         ).toThrow('quoteMint does not match config.quoteMint')
         expect(
@@ -577,7 +555,6 @@ describe('transfer fee quotes', () => {
 })
 
 describe('transfer fee config validation', () => {
-    const feeClaimer = Keypair.generate().publicKey
     const transferFeeParameters = {
         transferFeeBasisPoints: 250,
         withheldAuthority: TransferFeeWithheldAuthority.Creator,
@@ -665,7 +642,7 @@ describe('transfer fee config validation', () => {
             validateTransferFeeParameters(
                 transferFeeParameters,
                 TokenType.Token2022,
-                PublicKey.default
+                DEFAULT_ADDRESS
             )
         ).toThrow('Invalid fee claimer')
     })
@@ -718,7 +695,7 @@ describe('transfer fee config validation', () => {
                 {
                     ...(curve ?? baseCurve),
                     ...(curve ? {} : { tokenSupply: null }),
-                    leftoverReceiver: Keypair.generate().publicKey,
+                    leftoverReceiver,
                 },
                 {
                     transferFeeParameters,
@@ -783,7 +760,6 @@ describe('transfer fee config validation', () => {
     })
 
     test('applies the transfer fee restrictions when the basis points are zero', () => {
-        const leftoverReceiver = Keypair.generate().publicKey
         expect(() =>
             validateConfigParameters(
                 {
@@ -805,7 +781,6 @@ describe('transfer fee config validation', () => {
     })
 
     test('rejects a default fee claimer for a Token-2022 partner authority', () => {
-        const leftoverReceiver = Keypair.generate().publicKey
         expect(() =>
             validateConfigParameters(
                 {
@@ -815,7 +790,7 @@ describe('transfer fee config validation', () => {
                         TokenAuthorityOption.PartnerUpdateAuthority,
                     leftoverReceiver,
                 },
-                { feeClaimer: PublicKey.default }
+                { feeClaimer: DEFAULT_ADDRESS }
             )
         ).toThrow('Invalid fee claimer')
     })

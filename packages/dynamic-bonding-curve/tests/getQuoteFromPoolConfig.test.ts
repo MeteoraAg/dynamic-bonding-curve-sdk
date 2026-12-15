@@ -1,51 +1,54 @@
-import { Keypair, Connection, sendAndConfirmTransaction } from '@solana/web3.js'
+import { generateKeyPairSigner, type KeyPairSigner } from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
-import { NATIVE_MINT } from '@solana/spl-token'
-import BN from 'bn.js'
 import {
     DynamicBondingCurveClient,
+    NATIVE_MINT,
     SwapMode,
     TokenType,
     getQuoteFromInputAmount,
 } from '../src'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
-
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
+import { buildTestCurveConfig } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { createNativeMint } from './utils/token'
+import {
+    createAndFundWallet,
+    initializeSVM,
+    sendTransaction,
+} from './utils/svm'
 
 describe('getQuoteFrom with a decoded PoolConfig', { timeout: 60000 }, () => {
-    let partner: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
 
     beforeEach(async () => {
-        partner = Keypair.generate()
-        await fundSol(connection, partner.publicKey)
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await createAndFundWallet(svm)
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
     })
 
     test('quotes the same as the ConfigParameters it was created from', async () => {
         const curveConfig = buildTestCurveConfig()
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig2({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig2({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...curveConfig,
         })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        await sendTransaction(svm, instructions, partner)
 
-        const poolConfig = await dbcClient.state.getPoolConfig(config.publicKey)
+        const poolConfig = await dbcClient.state.getPoolConfig(config.address)
         expect(poolConfig).not.toBeNull()
 
         const params = {
             swapBaseForQuote: false,
             swapMode: SwapMode.ExactIn as const,
-            amountIn: new BN(1_000_000_000),
+            amountIn: 1_000_000_000n,
             slippageBps: 50,
         }
         const fromParameters = getQuoteFromInputAmount({
@@ -57,7 +60,7 @@ describe('getQuoteFrom with a decoded PoolConfig', { timeout: 60000 }, () => {
             config: poolConfig!,
         })
 
-        expect(fromParameters.outputAmount.gt(new BN(0))).toBe(true)
+        expect(fromParameters.outputAmount > 0n).toBe(true)
         expect(fromPoolConfig).toEqual(fromParameters)
         expect(() =>
             getQuoteFromInputAmount({

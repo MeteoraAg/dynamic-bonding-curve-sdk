@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { describe, expect, test } from 'vitest'
 import {
     BaseFeeMode,
@@ -24,10 +23,10 @@ describe('getFeeSchedulerParams', () => {
             0,
             0
         )
-        expect(params.cliffFeeNumerator.toNumber()).toBe(10_000_000)
+        expect(params.cliffFeeNumerator).toBe(10_000_000n)
         expect(params.firstFactor).toBe(0)
-        expect(params.secondFactor.isZero()).toBe(true)
-        expect(params.thirdFactor.isZero()).toBe(true)
+        expect(params.secondFactor).toBe(0n)
+        expect(params.thirdFactor).toBe(0n)
     })
 
     test.each([
@@ -94,12 +93,10 @@ describe('getFeeSchedulerParams', () => {
             params.thirdFactor,
             params.firstFactor
         )
-        expect(endingFee.gte(new BN(10_000_000))).toBe(true)
-        expect(endingFee.gte(new BN(MIN_FEE_NUMERATOR))).toBe(true)
-        expect(params.cliffFeeNumerator.lte(new BN(MAX_FEE_NUMERATOR))).toBe(
-            true
-        )
-        expect(params.secondFactor.toNumber()).toBe(100)
+        expect(endingFee >= 10_000_000n).toBe(true)
+        expect(endingFee >= BigInt(MIN_FEE_NUMERATOR)).toBe(true)
+        expect(params.cliffFeeNumerator <= BigInt(MAX_FEE_NUMERATOR)).toBe(true)
+        expect(params.secondFactor).toBe(100n)
     })
 })
 
@@ -142,7 +139,7 @@ describe('getMigratedPoolMarketCapFeeSchedulerParams', () => {
         expect(params.numberOfPeriod).toBe(10)
         expect(params.sqrtPriceStepBps).toBeGreaterThan(0)
         expect(params.schedulerExpirationDuration).toBe(3600)
-        expect(params.reductionFactor.toNumber()).toBe(9_000_000)
+        expect(params.reductionFactor).toBe(9_000_000n)
     })
 
     test('rejects a sqrtPriceStepBps the program cannot store in a u16', () => {
@@ -254,8 +251,8 @@ describe('getMigratedPoolFeeParams', () => {
             result.migratedPoolMarketCapFeeSchedulerParams.numberOfPeriod
         ).toBe(10)
         expect(
-            result.migratedPoolMarketCapFeeSchedulerParams.reductionFactor.toNumber()
-        ).toBe(900_000)
+            result.migratedPoolMarketCapFeeSchedulerParams.reductionFactor
+        ).toBe(900_000n)
         expect(result.migratedPoolFee.poolFeeBps).toBe(100)
     })
 

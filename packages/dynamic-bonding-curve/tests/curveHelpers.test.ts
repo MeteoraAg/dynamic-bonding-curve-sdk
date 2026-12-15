@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import { describe, expect, test } from 'vitest'
 import {
@@ -12,7 +11,7 @@ import {
 import { curveBaseParams, expectProgramValidCurve } from './utils/curve'
 
 const noVesting = getLockedVestingParams(0, 0, 0, 0, 0, TokenDecimal.SIX)
-const totalSupply = new BN(10).pow(new BN(15))
+const totalSupply = 10n ** 15n
 const tenPercentVesting = getLockedVestingParams(
     100_000_000,
     1,
@@ -30,7 +29,7 @@ describe('getPercentageSupplyOnMigration', () => {
                 new Decimal(30),
                 new Decimal(3000),
                 noVesting,
-                new BN(0),
+                0n,
                 totalSupply
             )
         ).toBeCloseTo(9.090909, 5)
@@ -43,7 +42,7 @@ describe('getPercentageSupplyOnMigration', () => {
                 new Decimal(30),
                 new Decimal(3000),
                 tenPercentVesting,
-                totalSupply.divn(20),
+                totalSupply / 20n,
                 totalSupply
             )
         ).toBeCloseTo(7.727273, 5)
@@ -56,7 +55,7 @@ describe('getPercentageSupplyOnMigration', () => {
                 new Decimal(30),
                 new Decimal(3000),
                 noVesting,
-                new BN(0),
+                0n,
                 totalSupply,
                 10
             )
@@ -68,7 +67,7 @@ describe('getPercentageSupplyOnMigration', () => {
             new Decimal(30),
             new Decimal(3000),
             noVesting,
-            new BN(0),
+            0n,
             totalSupply,
         ] as const
         expect(getPercentageSupplyOnMigration(...args)).toBe(
@@ -78,8 +77,8 @@ describe('getPercentageSupplyOnMigration', () => {
 })
 
 describe('getTokenomics', () => {
-    const vesting = totalSupply.divn(10)
-    const leftover = totalSupply.divn(20)
+    const vesting = totalSupply / 10n
+    const leftover = totalSupply / 20n
     const tokenomics = getTokenomics(
         new Decimal(30),
         new Decimal(3000),
@@ -94,25 +93,25 @@ describe('getTokenomics', () => {
     })
 
     test('passes the leftover and vesting amounts through', () => {
-        expect(tokenomics.leftoverSupply.eq(leftover)).toBe(true)
-        expect(tokenomics.lockedVestingSupply.eq(vesting)).toBe(true)
+        expect(tokenomics.leftoverSupply).toBe(leftover)
+        expect(tokenomics.lockedVestingSupply).toBe(vesting)
     })
 
     test('leaves the rest of the supply to the bonding curve', () => {
         expect(tokenomics.bondingCurveSupply.toString()).toBe(
-            totalSupply
-                .sub(tokenomics.migrationSupply)
-                .sub(leftover)
-                .sub(vesting)
-                .toString()
+            (
+                totalSupply -
+                tokenomics.migrationSupply -
+                leftover -
+                vesting
+            ).toString()
         )
         expect(
-            tokenomics.bondingCurveSupply
-                .add(tokenomics.migrationSupply)
-                .add(tokenomics.leftoverSupply)
-                .add(tokenomics.lockedVestingSupply)
-                .eq(totalSupply)
-        ).toBe(true)
+            tokenomics.bondingCurveSupply +
+                tokenomics.migrationSupply +
+                tokenomics.leftoverSupply +
+                tokenomics.lockedVestingSupply
+        ).toBe(totalSupply)
     })
 })
 
@@ -130,39 +129,33 @@ describe('buildCurveWithMidPrice', () => {
 
         expectProgramValidCurve(config)
         expect(config.curve).toHaveLength(2)
-        expect(
-            config.curve[0].sqrtPrice.eq(
-                getSqrtPriceFromPrice(
-                    params.midPrice.toString(),
-                    TokenDecimal.SIX,
-                    TokenDecimal.NINE
-                )
+        expect(config.curve[0].sqrtPrice).toBe(
+            getSqrtPriceFromPrice(
+                params.midPrice.toString(),
+                TokenDecimal.SIX,
+                TokenDecimal.NINE
             )
-        ).toBe(true)
-        expect(
-            config.curve[1].sqrtPrice.eq(
-                getSqrtPriceFromPrice(
-                    '0.000003',
-                    TokenDecimal.SIX,
-                    TokenDecimal.NINE
-                )
+        )
+        expect(config.curve[1].sqrtPrice).toBe(
+            getSqrtPriceFromPrice(
+                '0.000003',
+                TokenDecimal.SIX,
+                TokenDecimal.NINE
             )
-        ).toBe(true)
+        )
     })
 
     test('starts at the initial market cap price', () => {
         const config = buildCurveWithMidPrice(params)
 
         // 30 quote of market cap over 10^9 tokens
-        expect(
-            config.sqrtStartPrice.eq(
-                getSqrtPriceFromPrice(
-                    '0.00000003',
-                    TokenDecimal.SIX,
-                    TokenDecimal.NINE
-                )
+        expect(config.sqrtStartPrice).toBe(
+            getSqrtPriceFromPrice(
+                '0.00000003',
+                TokenDecimal.SIX,
+                TokenDecimal.NINE
             )
-        ).toBe(true)
+        )
     })
 
     test.each([0.000004, 0.00000001])(

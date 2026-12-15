@@ -1,10 +1,9 @@
 import { expect, test, describe } from 'vitest'
-import BN from 'bn.js'
-import { Keypair } from '@solana/web3.js'
-import { NATIVE_MINT } from '@solana/spl-token'
+import { generateKeyPairSigner } from '@solana/kit'
 import {
     BaseFeeMode,
     BuildCurveParams,
+    NATIVE_MINT,
     SwapMode,
     TokenType,
     buildCurve,
@@ -23,7 +22,7 @@ const curveConfig = buildCurve(curveParams)
 
 describe('getQuoteFrom', () => {
     test('quotes exact-in and exact-out from a curve before a pool exists', () => {
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
 
         const exactIn = getQuoteFromInputAmount({
             config: curveConfig,
@@ -33,11 +32,11 @@ describe('getQuoteFrom', () => {
             slippageBps: 50,
         })
 
-        expect(exactIn.outputAmount.gt(new BN(0))).toBe(true)
+        expect(exactIn.outputAmount > 0n).toBe(true)
         expect(
-            exactIn.minimumAmountOut!.lt(exactIn.excludedTransferFeeAmountOut)
+            exactIn.minimumAmountOut! < exactIn.excludedTransferFeeAmountOut
         ).toBe(true)
-        expect(exactIn.includedTransferFeeAmountIn.eq(amountIn)).toBe(true)
+        expect(exactIn.includedTransferFeeAmountIn).toBe(amountIn)
 
         const exactOut = getQuoteFromOutputAmount({
             config: curveConfig,
@@ -46,17 +45,17 @@ describe('getQuoteFrom', () => {
             slippageBps: 50,
         })
 
-        expect(exactOut.outputAmount.eq(exactIn.outputAmount)).toBe(true)
+        expect(exactOut.outputAmount).toBe(exactIn.outputAmount)
         expect(
-            exactOut.maximumAmountIn!.gte(exactOut.includedFeeInputAmount)
+            exactOut.maximumAmountIn! >= exactOut.includedFeeInputAmount
         ).toBe(true)
     })
 
-    test('quotes createConfig params the same as the curve they contain', () => {
-        const wallet = Keypair.generate().publicKey
+    test('quotes createConfig params the same as the curve they contain', async () => {
+        const wallet = (await generateKeyPairSigner()).address
         const createConfigParams = {
             ...curveConfig,
-            config: Keypair.generate().publicKey,
+            config: (await generateKeyPairSigner()).address,
             feeClaimer: wallet,
             leftoverReceiver: wallet,
             quoteMint: NATIVE_MINT,
@@ -64,7 +63,7 @@ describe('getQuoteFrom', () => {
         }
         const params = {
             swapBaseForQuote: false,
-            amountIn: new BN(1_000_000_000),
+            amountIn: 1_000_000_000n,
         }
 
         expect(
@@ -73,7 +72,7 @@ describe('getQuoteFrom', () => {
     })
 
     test('partial fill returns the unfilled input', () => {
-        const amountIn = new BN('100000000000000000000')
+        const amountIn = 100_000_000_000_000_000_000n
 
         expect(() =>
             getQuoteFromInputAmount({
@@ -91,9 +90,9 @@ describe('getQuoteFrom', () => {
             amountIn,
         })
 
-        expect(partial.outputAmount.gt(new BN(0))).toBe(true)
-        expect(partial.amountLeft.gt(new BN(0))).toBe(true)
-        expect(partial.includedFeeInputAmount.lt(amountIn)).toBe(true)
+        expect(partial.outputAmount > 0n).toBe(true)
+        expect(partial.amountLeft > 0n).toBe(true)
+        expect(partial.includedFeeInputAmount < amountIn).toBe(true)
     })
 
     test('first swap with min fee applies before a pool exists', () => {
@@ -113,7 +112,7 @@ describe('getQuoteFrom', () => {
                 enableFirstSwapWithMinFee: true,
             },
         })
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
 
         const cliffFee = getQuoteFromInputAmount({
             config,
@@ -129,8 +128,8 @@ describe('getQuoteFrom', () => {
             eligibleForFirstSwapWithMinFee: true,
         })
 
-        expect(minFee.tradingFee.lt(cliffFee.tradingFee)).toBe(true)
-        expect(minFee.outputAmount.gt(cliffFee.outputAmount)).toBe(true)
+        expect(minFee.tradingFee < cliffFee.tradingFee).toBe(true)
+        expect(minFee.outputAmount > cliffFee.outputAmount).toBe(true)
     })
 
     test('a Token-2022 quote mint requires quoteMint and currentEpoch', () => {
@@ -140,7 +139,7 @@ describe('getQuoteFrom', () => {
                 quoteTokenFlag: TokenType.Token2022,
                 swapBaseForQuote: false,
                 swapMode: SwapMode.ExactIn,
-                amountIn: new BN(1_000_000_000),
+                amountIn: 1_000_000_000n,
             })
         ).toThrow('quoteMint and currentEpoch are required')
     })
@@ -161,7 +160,7 @@ describe('getQuoteFrom', () => {
                 },
             },
         })
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
         const atZero = getQuoteFromInputAmount({
             config: schedulerConfig,
             swapBaseForQuote: false,
@@ -171,10 +170,10 @@ describe('getQuoteFrom', () => {
             config: schedulerConfig,
             swapBaseForQuote: false,
             amountIn,
-            currentPoint: new BN(500),
+            currentPoint: 500n,
         })
 
-        expect(atLaterPoint.tradingFee.eq(atZero.tradingFee)).toBe(true)
-        expect(atLaterPoint.outputAmount.eq(atZero.outputAmount)).toBe(true)
+        expect(atLaterPoint.tradingFee).toBe(atZero.tradingFee)
+        expect(atLaterPoint.outputAmount).toBe(atZero.outputAmount)
     })
 })

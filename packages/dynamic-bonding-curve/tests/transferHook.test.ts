@@ -1,26 +1,21 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-    Transaction,
-    TransactionInstruction,
-} from '@solana/web3.js'
-import {
-    getAccount,
-    getMint,
-    getOrCreateAssociatedTokenAccount,
-    getTransferHook,
-    NATIVE_MINT,
-    TOKEN_2022_PROGRAM_ID,
-} from '@solana/spl-token'
-import BN from 'bn.js'
+    generateKeyPairSigner,
+    unwrapOption,
+    type Account,
+    type Address,
+    type Instruction,
+    type KeyPairSigner,
+    type TransactionSigner,
+} from '@solana/kit'
+import { fetchMint, type Mint } from '@solana-program/token-2022'
+import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
     deriveDbcPoolAddress,
     deriveDbcPoolAuthority,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
+    NATIVE_MINT,
     SwapMode,
     TokenType,
     type ConfigParameters,
@@ -29,208 +24,196 @@ import {
     type SwapQuote2Result,
     type VirtualPool,
 } from '../src'
-import { createDbcProgram } from '../src/helpers/createProgram'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { fetchConfigWithTransferHook } from '../src/generated/dynamic-bonding-curve'
+import { buildTestCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
+import {
+    createNativeMint,
+    getOrCreateAssociatedTokenAccount,
+    getTokenAmount,
+} from './utils/token'
 import {
     getCounterValue,
     getTransferHookRemainingAccounts,
-    initializeExtraAccountMetaListTx,
+    initializeExtraAccountMetaListInstruction,
     TRANSFER_HOOK_COUNTER_PROGRAM_ID,
 } from './utils/transferHookCounter'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 const TOKEN_NAME = 'TEST'
 const TOKEN_SYMBOL = 'TEST'
 const TOKEN_URI =
     'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2'
 
-let partner: Keypair
-let poolCreator: Keypair
-let user: Keypair
+let svm: LiteSVM
+let rpc: ReturnType<typeof createSvmRpc>
+let partner: KeyPairSigner
+let poolCreator: KeyPairSigner
+let user: KeyPairSigner
 let dbcClient: DynamicBondingCurveClient
 
 describe('transfer hook SDK tests', { timeout: 90000 }, () => {
     beforeEach(async () => {
-        partner = Keypair.generate()
-        poolCreator = Keypair.generate()
-        user = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        rpc = createSvmRpc(svm)
+        partner = await generateKeyPairSigner()
+        poolCreator = await generateKeyPairSigner()
+        user = await generateKeyPairSigner()
 
         for (const account of [partner, poolCreator, user]) {
-            await fundSol(connection, account.publicKey)
+            fundSol(svm, account.address)
         }
 
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(rpc)
     })
 
     test('createConfigWithTransferHook creates a transfer-hook config', async () => {
-        const config = Keypair.generate()
+        const config = await generateKeyPairSigner()
         const curveConfig = buildTransferHookCurveConfig()
 
-        const createConfigTx =
+        const { instructions } =
             await dbcClient.partner.createConfigWithTransferHook({
-                config: config.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: partner.publicKey,
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
                 quoteMint: NATIVE_MINT,
                 transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                 ...curveConfig,
             })
 
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        await sendTransaction(svm, instructions, partner)
 
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
-        )
+        const configState = await dbcClient.state.getPoolConfig(config.address)
         expect(configState).not.toBeNull()
         expect(configState!.tokenType).toBe(TokenType.Token2022)
 
-        const configWithTransferHook = await createDbcProgram(
-            connection
-        ).account.configWithTransferHook.fetch(config.publicKey)
-        expect(configWithTransferHook.transferHookProgram.toString()).toBe(
-            TRANSFER_HOOK_COUNTER_PROGRAM_ID.toString()
+        const configWithTransferHook = await fetchConfigWithTransferHook(
+            rpc,
+            config.address
+        )
+        expect(configWithTransferHook.data.transferHookProgram).toBe(
+            TRANSFER_HOOK_COUNTER_PROGRAM_ID
         )
     })
 
     test('createPoolWithTransferHook initializes a transfer-hook pool', async () => {
         const { config } = await createTransferHookConfig()
-        const baseMint = Keypair.generate()
+        const baseMint = await generateKeyPairSigner()
 
-        await createTransferHookPool(config.publicKey, baseMint)
+        await createTransferHookPool(config.address, baseMint)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()
 
-        const mintInfo = await getMint(
-            connection,
-            baseMint.publicKey,
-            'confirmed',
-            TOKEN_2022_PROGRAM_ID
-        )
+        const mintInfo = await fetchMint(rpc, baseMint.address)
         const transferHook = getTransferHook(mintInfo)
         expect(transferHook).not.toBeNull()
-        expect(transferHook!.programId.toString()).toBe(
-            TRANSFER_HOOK_COUNTER_PROGRAM_ID.toString()
-        )
-        expect(transferHook!.authority.toString()).toBe(
-            deriveDbcPoolAuthority().toString()
-        )
+        expect(transferHook!.programId).toBe(TRANSFER_HOOK_COUNTER_PROGRAM_ID)
+        expect(transferHook!.authority).toBe(await deriveDbcPoolAuthority())
     })
 
     test('createConfigAndPoolWithTransferHook creates config and pool in one transaction', async () => {
-        const config = Keypair.generate()
-        const baseMint = Keypair.generate()
+        const config = await generateKeyPairSigner()
+        const baseMint = await generateKeyPairSigner()
         const curveConfig = buildTransferHookCurveConfig()
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
 
-        const tx = await dbcClient.partner.createConfigAndPoolWithTransferHook({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: poolCreator.publicKey,
-            quoteMint: NATIVE_MINT,
-            transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
-            ...curveConfig,
-            preCreatePoolParam: {
-                baseMint: baseMint.publicKey,
-                name: TOKEN_NAME,
-                symbol: TOKEN_SYMBOL,
-                uri: TOKEN_URI,
-                poolCreator: poolCreator.publicKey,
-            },
-        })
+        const { instructions } =
+            await dbcClient.partner.createConfigAndPoolWithTransferHook({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: poolCreator,
+                quoteMint: NATIVE_MINT,
+                transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+                ...curveConfig,
+                preCreatePoolParam: {
+                    baseMint,
+                    name: TOKEN_NAME,
+                    symbol: TOKEN_SYMBOL,
+                    uri: TOKEN_URI,
+                    poolCreator,
+                },
+            })
 
-        tx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, tx, [
-            poolCreator,
-            config,
-            baseMint,
-        ])
+        await sendTransaction(svm, instructions, poolCreator)
 
         expect(
-            await dbcClient.state.getPoolConfig(config.publicKey)
+            await dbcClient.state.getPoolConfig(config.address)
         ).not.toBeNull()
         expect(await dbcClient.state.getPool(pool)).not.toBeNull()
     })
 
     test('swap2WithTransferHook executes the hook program', async () => {
         const { baseMint, pool } = await createPoolAndHookAccounts()
-        const amountIn = new BN(1)
+        const amountIn = 1n
         const params: Swap2Params = {
             swapMode: SwapMode.ExactIn,
             swapBaseForQuote: false,
             amountIn,
-            minimumAmountOut: new BN(0),
-            owner: user.publicKey,
+            minimumAmountOut: 0n,
+            owner: user,
             pool,
             referralTokenAccount: null,
-            payer: user.publicKey,
+            payer: user,
         }
 
-        const swapTx = await dbcClient.pool.swap2WithTransferHook(params)
-        swapTx.feePayer = user.publicKey
-        await sendAndConfirmTransaction(connection, swapTx, [user])
+        const { instructions } =
+            await dbcClient.pool.swap2WithTransferHook(params)
+        await sendTransaction(svm, instructions, user)
 
         expect(await dbcClient.state.getPool(pool)).not.toBeNull()
-        expect(await getCounterValue(connection, baseMint.publicKey)).toBe(1)
+        expect(await getCounterValue(svm, baseMint.address)).toBe(1)
     })
 
     test('swap2WithTransferHook skips base referral hook accounts when the referral fee is in quote', async () => {
         const { pool } = await createPoolAndHookAccounts()
         const referralTokenAccount = await getOrCreateAssociatedTokenAccount(
-            connection,
+            svm,
             user,
             NATIVE_MINT,
-            Keypair.generate().publicKey
+            (await generateKeyPairSigner()).address
         )
         const params: Swap2Params = {
             swapMode: SwapMode.ExactIn,
             swapBaseForQuote: false,
-            amountIn: new BN(1_000_000),
-            minimumAmountOut: new BN(0),
-            owner: user.publicKey,
+            amountIn: 1_000_000n,
+            minimumAmountOut: 0n,
+            owner: user,
             pool,
             referralTokenAccount: null,
-            payer: user.publicKey,
+            payer: user,
         }
 
-        const [swapTx, referralSwapTx] = await Promise.all([
+        const [swap, referralSwap] = await Promise.all([
             dbcClient.pool.swap2WithTransferHook(params),
             dbcClient.pool.swap2WithTransferHook({
                 ...params,
-                referralTokenAccount: referralTokenAccount.address,
+                referralTokenAccount,
             }),
         ])
-        expect(getSwapInstruction(referralSwapTx).keys.length).toBe(
-            getSwapInstruction(swapTx).keys.length
-        )
+        expect(
+            getSwapInstruction(referralSwap.instructions).accounts?.length
+        ).toBe(getSwapInstruction(swap.instructions).accounts?.length)
 
-        referralSwapTx.feePayer = user.publicKey
-        await sendAndConfirmTransaction(connection, referralSwapTx, [user])
+        await sendTransaction(svm, referralSwap.instructions, user)
 
-        const referralAccount = await getAccount(
-            connection,
-            referralTokenAccount.address
-        )
-        expect(referralAccount.amount > BigInt(0)).toBe(true)
+        expect(getTokenAmount(svm, referralTokenAccount) > 0n).toBe(true)
     })
 
     test('rejects standard builders for transfer-hook configs and pools', async () => {
         const { config, pool } = await createPoolAndHookAccounts()
         const createPoolParams = {
-            baseMint: Keypair.generate().publicKey,
-            config: config.publicKey,
+            baseMint: await generateKeyPairSigner(),
+            config: config.address,
             name: TOKEN_NAME,
             symbol: TOKEN_SYMBOL,
             uri: TOKEN_URI,
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
+            payer: poolCreator,
+            poolCreator,
         }
 
         await expect(
@@ -239,28 +222,28 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
         await expect(
             dbcClient.creator.createPoolWithTransferHook({
                 ...createPoolParams,
-                transferHookProgram: Keypair.generate().publicKey,
+                transferHookProgram: (await generateKeyPairSigner()).address,
             })
         ).rejects.toThrow('Transfer hook program does not match config')
         await expect(
             dbcClient.pool.swap2({
                 swapMode: SwapMode.ExactIn,
                 swapBaseForQuote: false,
-                amountIn: new BN(1),
-                minimumAmountOut: new BN(0),
-                owner: user.publicKey,
+                amountIn: 1n,
+                minimumAmountOut: 0n,
+                owner: user,
                 pool,
                 referralTokenAccount: null,
-                payer: user.publicKey,
+                payer: user,
             })
         ).rejects.toThrow('Pool uses a transfer hook')
         await expect(
             dbcClient.partner.claimPartnerTradingFee({
-                feeClaimer: partner.publicKey,
-                payer: partner.publicKey,
+                feeClaimer: partner,
+                payer: partner,
                 pool,
-                maxBaseAmount: new BN(1),
-                maxQuoteAmount: new BN(1),
+                maxBaseAmount: 1n,
+                maxQuoteAmount: 1n,
             })
         ).rejects.toThrow('Pool uses a transfer hook')
     })
@@ -269,51 +252,47 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
         const { config, curveConfig } = await createTransferHookConfig({
             enableFirstSwapWithMinFee: true,
         })
-        const baseMint = Keypair.generate()
-        const amountIn = new BN(1_000_000)
-        const transferHookAccounts = getTransferHookRemainingAccounts(
-            baseMint.publicKey
+        const baseMint = await generateKeyPairSigner()
+        const amountIn = 1_000_000n
+        const transferHookAccounts = await getTransferHookRemainingAccounts(
+            baseMint.address
         )
         const tx =
             await dbcClient.creator.createPoolWithFirstBuyWithTransferHook({
                 createPoolParam: {
-                    baseMint: baseMint.publicKey,
-                    config: config.publicKey,
+                    baseMint,
+                    config: config.address,
                     name: TOKEN_NAME,
                     symbol: TOKEN_SYMBOL,
                     uri: TOKEN_URI,
-                    payer: poolCreator.publicKey,
-                    poolCreator: poolCreator.publicKey,
+                    payer: poolCreator,
+                    poolCreator,
                     transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     buyAmount: amountIn,
-                    minimumAmountOut: new BN(0),
+                    minimumAmountOut: 0n,
                     referralTokenAccount: null,
                     ...transferHookAccounts,
                 },
             })
 
-        const initMetaTx = await initializeExtraAccountMetaListTx({
-            connection,
-            payer: poolCreator.publicKey,
-            mint: baseMint.publicKey,
-        })
-        const bundledTx = insertAfterFirstInstruction(
-            tx,
-            initMetaTx.instructions
+        const initMetaInstruction =
+            await initializeExtraAccountMetaListInstruction({
+                payer: poolCreator,
+                mint: baseMint.address,
+            })
+        const bundledInstructions = insertAfterFirstInstruction(
+            tx.instructions,
+            [initMetaInstruction]
         )
-        bundledTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, bundledTx, [
-            poolCreator,
-            baseMint,
-        ])
+        await sendTransaction(svm, bundledInstructions, poolCreator)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()
-        expect(await getCounterValue(connection, baseMint.publicKey)).toBe(1)
+        expect(await getCounterValue(svm, baseMint.address)).toBe(1)
         expectFirstSwapMinFee(poolState!, curveConfig, amountIn)
     })
 
@@ -321,155 +300,144 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
         const { config } = await createTransferHookConfig({
             enableFirstSwapWithMinFee: true,
         })
-        const baseMint = Keypair.generate()
-        const partnerAmountIn = new BN(1)
-        const creatorAmountIn = new BN(1)
-        const transferHookAccounts = getTransferHookRemainingAccounts(
-            baseMint.publicKey
+        const baseMint = await generateKeyPairSigner()
+        const partnerAmountIn = 1n
+        const creatorAmountIn = 1n
+        const transferHookAccounts = await getTransferHookRemainingAccounts(
+            baseMint.address
         )
 
         const tx =
             await dbcClient.creator.createPoolWithPartnerAndCreatorFirstBuyWithTransferHook(
                 {
                     createPoolParam: {
-                        baseMint: baseMint.publicKey,
-                        config: config.publicKey,
+                        baseMint,
+                        config: config.address,
                         name: TOKEN_NAME,
                         symbol: TOKEN_SYMBOL,
                         uri: TOKEN_URI,
-                        payer: poolCreator.publicKey,
-                        poolCreator: poolCreator.publicKey,
+                        payer: poolCreator,
+                        poolCreator,
                         transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                     },
                     partnerFirstBuyParam: {
-                        partner: poolCreator.publicKey,
-                        receiver: poolCreator.publicKey,
+                        partner: poolCreator,
+                        receiver: poolCreator.address,
                         buyAmount: partnerAmountIn,
-                        minimumAmountOut: new BN(0),
+                        minimumAmountOut: 0n,
                         referralTokenAccount: null,
                         ...transferHookAccounts,
                     },
                     creatorFirstBuyParam: {
-                        creator: poolCreator.publicKey,
-                        receiver: poolCreator.publicKey,
+                        creator: poolCreator,
+                        receiver: poolCreator.address,
                         buyAmount: creatorAmountIn,
-                        minimumAmountOut: new BN(0),
+                        minimumAmountOut: 0n,
                         referralTokenAccount: null,
                         ...transferHookAccounts,
                     },
                 }
             )
 
-        const initMetaTx = await initializeExtraAccountMetaListTx({
-            connection,
-            payer: poolCreator.publicKey,
-            mint: baseMint.publicKey,
-        })
-        const bundledTx = insertAfterFirstInstruction(
-            tx,
-            initMetaTx.instructions
+        const initMetaInstruction =
+            await initializeExtraAccountMetaListInstruction({
+                payer: poolCreator,
+                mint: baseMint.address,
+            })
+        const bundledInstructions = insertAfterFirstInstruction(
+            tx.instructions,
+            [initMetaInstruction]
         )
-        bundledTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, bundledTx, [
-            poolCreator,
-            baseMint,
-        ])
+        await sendTransaction(svm, bundledInstructions, poolCreator)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         expect(await dbcClient.state.getPool(pool)).not.toBeNull()
-        expect(await getCounterValue(connection, baseMint.publicKey)).toBe(2)
+        expect(await getCounterValue(svm, baseMint.address)).toBe(2)
     })
 
     test('createConfigAndPoolWithFirstBuyWithTransferHook returns config and bundled pool transactions', async () => {
-        const config = Keypair.generate()
-        const baseMint = Keypair.generate()
-        const amountIn = new BN(1_000_000)
+        const config = await generateKeyPairSigner()
+        const baseMint = await generateKeyPairSigner()
+        const amountIn = 1_000_000n
         const curveConfig = buildTransferHookCurveConfig({
             enableFirstSwapWithMinFee: true,
         })
-        const transferHookAccounts = getTransferHookRemainingAccounts(
-            baseMint.publicKey
+        const transferHookAccounts = await getTransferHookRemainingAccounts(
+            baseMint.address
         )
 
-        const { createConfigTx, createPoolWithFirstBuyTx } =
+        const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
             await dbcClient.partner.createConfigAndPoolWithFirstBuyWithTransferHook(
                 {
-                    config: config.publicKey,
-                    feeClaimer: partner.publicKey,
-                    leftoverReceiver: partner.publicKey,
-                    payer: poolCreator.publicKey,
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: poolCreator,
                     quoteMint: NATIVE_MINT,
                     transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                     ...curveConfig,
                     preCreatePoolParam: {
-                        baseMint: baseMint.publicKey,
+                        baseMint,
                         name: TOKEN_NAME,
                         symbol: TOKEN_SYMBOL,
                         uri: TOKEN_URI,
-                        poolCreator: poolCreator.publicKey,
+                        poolCreator,
                     },
                     firstBuyParam: {
-                        buyer: poolCreator.publicKey,
+                        buyer: poolCreator,
                         buyAmount: amountIn,
-                        minimumAmountOut: new BN(0),
+                        minimumAmountOut: 0n,
                         referralTokenAccount: null,
                         ...transferHookAccounts,
                     },
                 }
             )
 
-        createConfigTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            poolCreator,
-            config,
-        ])
+        await sendTransaction(svm, createConfigInstructions, poolCreator)
 
-        const initMetaTx = await initializeExtraAccountMetaListTx({
-            connection,
-            payer: poolCreator.publicKey,
-            mint: baseMint.publicKey,
-        })
-        const bundledTx = insertAfterFirstInstruction(
-            createPoolWithFirstBuyTx,
-            initMetaTx.instructions
+        const initMetaInstruction =
+            await initializeExtraAccountMetaListInstruction({
+                payer: poolCreator,
+                mint: baseMint.address,
+            })
+        const bundledInstructions = insertAfterFirstInstruction(
+            createPoolWithFirstBuyInstructions,
+            [initMetaInstruction]
         )
-        bundledTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, bundledTx, [
-            poolCreator,
-            baseMint,
-        ])
+        await sendTransaction(svm, bundledInstructions, poolCreator)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()
-        expect(await getCounterValue(connection, baseMint.publicKey)).toBe(1)
+        expect(await getCounterValue(svm, baseMint.address)).toBe(1)
         expectFirstSwapMinFee(poolState!, curveConfig, amountIn)
     })
 
     test('a JavaScript caller that omits the hook accounts gets a clear error', async () => {
         const { config } = await createTransferHookConfig()
-        const baseMint = Keypair.generate()
+        const baseMint = await generateKeyPairSigner()
         const message =
             'transferHookAccountsInfo and transferHookAccounts are required for a first buy bundled with pool creation'
+        const buyer: TransactionSigner = poolCreator
         const firstBuy = {
-            buyAmount: new BN(1),
-            minimumAmountOut: new BN(0),
+            buyAmount: 1n,
+            minimumAmountOut: 0n,
             referralTokenAccount: null,
         }
 
         await expect(
             dbcClient.creator.createPoolWithFirstBuyWithTransferHook({
                 createPoolParam: {
-                    baseMint: baseMint.publicKey,
-                    config: config.publicKey,
+                    baseMint,
+                    config: config.address,
                     name: TOKEN_NAME,
                     symbol: TOKEN_SYMBOL,
                     uri: TOKEN_URI,
-                    payer: poolCreator.publicKey,
-                    poolCreator: poolCreator.publicKey,
+                    payer: poolCreator,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer,
                     ...firstBuy,
                 } as FirstBuyWithTransferHookParams,
             })
@@ -477,22 +445,22 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
 
         await expect(
             dbcClient.partner.createConfigAndPoolWithFirstBuyWithTransferHook({
-                config: Keypair.generate().publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: poolCreator.publicKey,
+                config: await generateKeyPairSigner(),
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: poolCreator,
                 quoteMint: NATIVE_MINT,
                 transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                 ...buildTransferHookCurveConfig(),
                 preCreatePoolParam: {
-                    baseMint: baseMint.publicKey,
+                    baseMint,
                     name: TOKEN_NAME,
                     symbol: TOKEN_SYMBOL,
                     uri: TOKEN_URI,
-                    poolCreator: poolCreator.publicKey,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer,
                     ...firstBuy,
                 } as FirstBuyWithTransferHookParams,
             })
@@ -501,16 +469,16 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
         await expect(
             dbcClient.creator.createPoolWithFirstBuyWithTransferHook({
                 createPoolParam: {
-                    baseMint: baseMint.publicKey,
-                    config: config.publicKey,
+                    baseMint,
+                    config: config.address,
                     name: TOKEN_NAME,
                     symbol: TOKEN_SYMBOL,
                     uri: TOKEN_URI,
-                    payer: poolCreator.publicKey,
-                    poolCreator: poolCreator.publicKey,
+                    payer: poolCreator,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     ...firstBuy,
                     transferHookAccountsInfo: { slices: [] },
                     transferHookAccounts: [],
@@ -521,37 +489,31 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
 
     test('createPoolWithTransferHook defaults to the config hook program and rejects another', async () => {
         const { config } = await createTransferHookConfig()
-        const baseMint = Keypair.generate()
+        const baseMint = await generateKeyPairSigner()
         const createPoolParam = {
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
+            baseMint,
+            config: config.address,
             name: TOKEN_NAME,
             symbol: TOKEN_SYMBOL,
             uri: TOKEN_URI,
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
+            payer: poolCreator,
+            poolCreator,
         }
 
         await expect(
             dbcClient.creator.createPoolWithTransferHook({
                 ...createPoolParam,
-                transferHookProgram: Keypair.generate().publicKey,
+                transferHookProgram: (await generateKeyPairSigner()).address,
             })
         ).rejects.toThrow('Transfer hook program does not match config')
 
-        const tx =
+        const { instructions } =
             await dbcClient.creator.createPoolWithTransferHook(createPoolParam)
-        tx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, tx, [baseMint, poolCreator])
+        await sendTransaction(svm, instructions, poolCreator)
 
-        const mintInfo = await getMint(
-            connection,
-            baseMint.publicKey,
-            'confirmed',
-            TOKEN_2022_PROGRAM_ID
-        )
-        expect(getTransferHook(mintInfo)!.programId.toString()).toBe(
-            TRANSFER_HOOK_COUNTER_PROGRAM_ID.toString()
+        const mintInfo = await fetchMint(rpc, baseMint.address)
+        expect(getTransferHook(mintInfo)!.programId).toBe(
+            TRANSFER_HOOK_COUNTER_PROGRAM_ID
         )
     })
 })
@@ -569,99 +531,94 @@ function buildTransferHookCurveConfig(options?: {
 async function createTransferHookConfig(options?: {
     enableFirstSwapWithMinFee?: boolean
 }) {
-    const config = Keypair.generate()
+    const config = await generateKeyPairSigner()
     const curveConfig = buildTransferHookCurveConfig(options)
-    const createConfigTx = await new DynamicBondingCurveClient(
-        connection,
-        'confirmed'
+    const { instructions } = await new DynamicBondingCurveClient(
+        rpc
     ).partner.createConfigWithTransferHook({
-        config: config.publicKey,
-        feeClaimer: partner.publicKey,
-        leftoverReceiver: partner.publicKey,
-        payer: partner.publicKey,
+        config,
+        feeClaimer: partner.address,
+        leftoverReceiver: partner.address,
+        payer: partner,
         quoteMint: NATIVE_MINT,
         transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
         ...curveConfig,
     })
 
-    createConfigTx.feePayer = partner.publicKey
-    await sendAndConfirmTransaction(connection, createConfigTx, [
-        partner,
-        config,
-    ])
+    await sendTransaction(svm, instructions, partner)
 
     return { config, curveConfig }
 }
 
-async function createTransferHookPool(config: PublicKey, baseMint: Keypair) {
-    const createPoolTx = await new DynamicBondingCurveClient(
-        connection,
-        'confirmed'
+async function createTransferHookPool(
+    config: Address,
+    baseMint: KeyPairSigner
+) {
+    const { instructions } = await new DynamicBondingCurveClient(
+        rpc
     ).creator.createPoolWithTransferHook({
-        baseMint: baseMint.publicKey,
+        baseMint,
         config,
         name: TOKEN_NAME,
         symbol: TOKEN_SYMBOL,
         uri: TOKEN_URI,
-        payer: poolCreator.publicKey,
-        poolCreator: poolCreator.publicKey,
+        payer: poolCreator,
+        poolCreator,
         transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
     })
 
-    createPoolTx.feePayer = poolCreator.publicKey
-    await sendAndConfirmTransaction(connection, createPoolTx, [
-        baseMint,
-        poolCreator,
-    ])
+    await sendTransaction(svm, instructions, poolCreator)
 }
 
 async function createPoolAndHookAccounts() {
     const { config } = await createTransferHookConfig()
-    const baseMint = Keypair.generate()
-    await createTransferHookPool(config.publicKey, baseMint)
-    const initMetaTx = await initializeExtraAccountMetaListTx({
-        connection,
-        payer: poolCreator.publicKey,
-        mint: baseMint.publicKey,
-    })
+    const baseMint = await generateKeyPairSigner()
+    await createTransferHookPool(config.address, baseMint)
+    const initMetaInstruction = await initializeExtraAccountMetaListInstruction(
+        {
+            payer: poolCreator,
+            mint: baseMint.address,
+        }
+    )
 
-    initMetaTx.feePayer = poolCreator.publicKey
-    await sendAndConfirmTransaction(connection, initMetaTx, [poolCreator])
+    await sendTransaction(svm, [initMetaInstruction], poolCreator)
 
     return {
         config,
         baseMint,
-        pool: derivePool(config.publicKey, baseMint.publicKey),
+        pool: await derivePool(config.address, baseMint.address),
     }
 }
 
-function derivePool(config: PublicKey, baseMint: PublicKey): PublicKey {
+function derivePool(config: Address, baseMint: Address): Promise<Address> {
     return deriveDbcPoolAddress(NATIVE_MINT, baseMint, config)
 }
 
-function getSwapInstruction(transaction: Transaction): TransactionInstruction {
-    return transaction.instructions.find((instruction) =>
-        instruction.programId.equals(DYNAMIC_BONDING_CURVE_PROGRAM_ID)
+function getSwapInstruction(instructions: readonly Instruction[]): Instruction {
+    return instructions.find(
+        (instruction) =>
+            instruction.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )!
 }
 
-function insertAfterFirstInstruction(
-    transaction: Transaction,
-    instructions: TransactionInstruction[]
-): Transaction {
-    const [firstInstruction, ...remainingInstructions] =
-        transaction.instructions
-    return new Transaction().add(
-        firstInstruction,
-        ...instructions,
-        ...remainingInstructions
+function getTransferHook(mint: Account<Mint>) {
+    return unwrapOption(mint.data.extensions)?.find(
+        (extension) => extension.__kind === 'TransferHook'
     )
+}
+
+function insertAfterFirstInstruction(
+    instructions: readonly Instruction[],
+    inserted: Instruction[]
+): Instruction[] {
+    const [firstInstruction, ...remainingInstructions] = instructions
+    return [firstInstruction, ...inserted, ...remainingInstructions]
 }
 
 function expectFirstSwapMinFee(
     poolState: VirtualPool,
     curveConfig: ConfigParameters,
-    amountIn: BN
+    amountIn: bigint
 ) {
     const quote = (eligibleForFirstSwapWithMinFee: boolean) =>
         dbcClient.pool.getQuoteFromInputAmount({
@@ -671,13 +628,11 @@ function expectFirstSwapMinFee(
             eligibleForFirstSwapWithMinFee,
         })
     const totalFee = (result: SwapQuote2Result) =>
-        result.tradingFee.add(result.protocolFee).add(result.referralFee)
+        result.tradingFee + result.protocolFee + result.referralFee
     const { metrics } = poolState.poolState
 
-    expect(
-        metrics.totalProtocolQuoteFee
-            .add(metrics.totalTradingQuoteFee)
-            .eq(totalFee(quote(true)))
-    ).toBe(true)
-    expect(totalFee(quote(true)).lt(totalFee(quote(false)))).toBe(true)
+    expect(metrics.totalProtocolQuoteFee + metrics.totalTradingQuoteFee).toBe(
+        totalFee(quote(true))
+    )
+    expect(totalFee(quote(true)) < totalFee(quote(false))).toBe(true)
 }
