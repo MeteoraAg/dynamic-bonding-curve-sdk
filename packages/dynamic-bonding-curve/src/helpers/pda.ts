@@ -1,4 +1,11 @@
-import { AccountMeta, PublicKey } from '@solana/web3.js'
+import {
+    AccountRole,
+    getAddressEncoder,
+    getProgramDerivedAddress,
+    type AccountMeta,
+    type Address,
+    type ReadonlyUint8Array,
+} from '@solana/kit'
 import {
     BASE_ADDRESS,
     DAMM_V1_PROGRAM_ID,
@@ -9,17 +16,21 @@ import {
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
 } from '../constants'
 
-// pool seeds order the two mints by bytes, larger first
-function getFirstKey(key1: PublicKey, key2: PublicKey): Buffer {
-    return Buffer.compare(key1.toBuffer(), key2.toBuffer()) === 1
-        ? key1.toBuffer()
-        : key2.toBuffer()
-}
+const addressEncoder = getAddressEncoder()
 
-function getSecondKey(key1: PublicKey, key2: PublicKey): Buffer {
-    return Buffer.compare(key1.toBuffer(), key2.toBuffer()) === 1
-        ? key2.toBuffer()
-        : key1.toBuffer()
+// pool seeds order the two mints by bytes, larger first
+function orderMints(
+    key1: Address,
+    key2: Address
+): [ReadonlyUint8Array, ReadonlyUint8Array] {
+    const bytes1 = addressEncoder.encode(key1)
+    const bytes2 = addressEncoder.encode(key2)
+    for (let i = 0; i < bytes1.length; i++) {
+        if (bytes1[i] !== bytes2[i]) {
+            return bytes1[i] > bytes2[i] ? [bytes1, bytes2] : [bytes2, bytes1]
+        }
+    }
+    return [bytes2, bytes1]
 }
 
 const SEED = Object.freeze({
@@ -43,230 +54,250 @@ const SEED = Object.freeze({
     TOKEN_BADGE: 'token_badge',
 })
 
-function pda(seeds: (Buffer | Uint8Array)[], programId: PublicKey): PublicKey {
-    return PublicKey.findProgramAddressSync(seeds, programId)[0]
+async function pda(
+    seeds: (string | ReadonlyUint8Array)[],
+    programAddress: Address
+): Promise<Address> {
+    return (await getProgramDerivedAddress({ programAddress, seeds }))[0]
 }
 
-export function deriveDbcEventAuthority(): PublicKey {
-    return pda(
-        [Buffer.from(SEED.EVENT_AUTHORITY)],
-        DYNAMIC_BONDING_CURVE_PROGRAM_ID
-    )
+export async function deriveDbcEventAuthority(): Promise<Address> {
+    return pda([SEED.EVENT_AUTHORITY], DYNAMIC_BONDING_CURVE_PROGRAM_ID)
 }
 
-export function deriveDammV2EventAuthority(): PublicKey {
-    return pda([Buffer.from(SEED.EVENT_AUTHORITY)], DAMM_V2_PROGRAM_ID)
+export async function deriveDammV2EventAuthority(): Promise<Address> {
+    return pda([SEED.EVENT_AUTHORITY], DAMM_V2_PROGRAM_ID)
 }
 
-export function deriveLockerEventAuthority(): PublicKey {
-    return pda([Buffer.from(SEED.EVENT_AUTHORITY)], LOCKER_PROGRAM_ID)
+export async function deriveLockerEventAuthority(): Promise<Address> {
+    return pda([SEED.EVENT_AUTHORITY], LOCKER_PROGRAM_ID)
 }
 
-export function deriveDbcPoolAuthority(): PublicKey {
-    return pda(
-        [Buffer.from(SEED.POOL_AUTHORITY)],
-        DYNAMIC_BONDING_CURVE_PROGRAM_ID
-    )
+export async function deriveDbcPoolAuthority(): Promise<Address> {
+    return pda([SEED.POOL_AUTHORITY], DYNAMIC_BONDING_CURVE_PROGRAM_ID)
 }
 
-export function deriveDammV2PoolAuthority(): PublicKey {
-    return pda([Buffer.from(SEED.POOL_AUTHORITY)], DAMM_V2_PROGRAM_ID)
+export async function deriveDammV2PoolAuthority(): Promise<Address> {
+    return pda([SEED.POOL_AUTHORITY], DAMM_V2_PROGRAM_ID)
 }
 
 /** Seeds: "pool", config, then the two mints ordered larger first. */
-export function deriveDbcPoolAddress(
-    quoteMint: PublicKey,
-    baseMint: PublicKey,
-    config: PublicKey
-): PublicKey {
+export async function deriveDbcPoolAddress(
+    quoteMint: Address,
+    baseMint: Address,
+    config: Address
+): Promise<Address> {
     return pda(
         [
-            Buffer.from(SEED.POOL),
-            config.toBuffer(),
-            getFirstKey(quoteMint, baseMint),
-            getSecondKey(quoteMint, baseMint),
+            SEED.POOL,
+            addressEncoder.encode(config),
+            ...orderMints(quoteMint, baseMint),
         ],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
-export function deriveDammV1PoolAddress(
-    config: PublicKey,
-    tokenAMint: PublicKey,
-    tokenBMint: PublicKey
-): PublicKey {
+export async function deriveDammV1PoolAddress(
+    config: Address,
+    tokenAMint: Address,
+    tokenBMint: Address
+): Promise<Address> {
     return pda(
-        [
-            getFirstKey(tokenAMint, tokenBMint),
-            getSecondKey(tokenAMint, tokenBMint),
-            config.toBuffer(),
-        ],
+        [...orderMints(tokenAMint, tokenBMint), addressEncoder.encode(config)],
         DAMM_V1_PROGRAM_ID
     )
 }
 
-export function deriveDammV2PoolAddress(
-    config: PublicKey,
-    tokenAMint: PublicKey,
-    tokenBMint: PublicKey
-): PublicKey {
+export async function deriveDammV2PoolAddress(
+    config: Address,
+    tokenAMint: Address,
+    tokenBMint: Address
+): Promise<Address> {
     return pda(
         [
-            Buffer.from(SEED.POOL),
-            config.toBuffer(),
-            getFirstKey(tokenAMint, tokenBMint),
-            getSecondKey(tokenAMint, tokenBMint),
+            SEED.POOL,
+            addressEncoder.encode(config),
+            ...orderMints(tokenAMint, tokenBMint),
         ],
         DAMM_V2_PROGRAM_ID
     )
 }
 
 /** The Metaplex metadata account of a mint. */
-export function deriveMintMetadata(mint: PublicKey): PublicKey {
+export async function deriveMintMetadata(mint: Address): Promise<Address> {
     return pda(
         [
-            Buffer.from(SEED.METADATA),
-            METAPLEX_PROGRAM_ID.toBuffer(),
-            mint.toBuffer(),
+            SEED.METADATA,
+            addressEncoder.encode(METAPLEX_PROGRAM_ID),
+            addressEncoder.encode(mint),
         ],
         METAPLEX_PROGRAM_ID
     )
 }
 
-export function derivePartnerMetadata(feeClaimer: PublicKey): PublicKey {
+export async function derivePartnerMetadata(
+    feeClaimer: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.PARTNER_METADATA), feeClaimer.toBuffer()],
+        [SEED.PARTNER_METADATA, addressEncoder.encode(feeClaimer)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
-export function deriveDbcPoolMetadata(pool: PublicKey): PublicKey {
+export async function deriveDbcPoolMetadata(pool: Address): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.VIRTUAL_POOL_METADATA), pool.toBuffer()],
+        [SEED.VIRTUAL_POOL_METADATA, addressEncoder.encode(pool)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
-export function deriveDammV1MigrationMetadataAddress(
-    virtualPool: PublicKey
-): PublicKey {
+export async function deriveDammV1MigrationMetadataAddress(
+    virtualPool: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.DAMM_V1_MIGRATION_METADATA), virtualPool.toBuffer()],
+        [SEED.DAMM_V1_MIGRATION_METADATA, addressEncoder.encode(virtualPool)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
-export function deriveDammV2MigrationMetadataAddress(
-    virtualPool: PublicKey
-): PublicKey {
+export async function deriveDammV2MigrationMetadataAddress(
+    virtualPool: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.DAMM_V2_MIGRATION_METADATA), virtualPool.toBuffer()],
+        [SEED.DAMM_V2_MIGRATION_METADATA, addressEncoder.encode(virtualPool)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
-export function deriveDbcTokenVaultAddress(
-    pool: PublicKey,
-    mint: PublicKey
-): PublicKey {
+export async function deriveDbcTokenVaultAddress(
+    pool: Address,
+    mint: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.TOKEN_VAULT), mint.toBuffer(), pool.toBuffer()],
+        [
+            SEED.TOKEN_VAULT,
+            addressEncoder.encode(mint),
+            addressEncoder.encode(pool),
+        ],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
 /** The DAMM v1 pool's LP account in a dynamic vault. */
-export function deriveDammV1VaultLPAddress(
-    vault: PublicKey,
-    pool: PublicKey
-): PublicKey {
-    return pda([vault.toBuffer(), pool.toBuffer()], DAMM_V1_PROGRAM_ID)
+export async function deriveDammV1VaultLPAddress(
+    vault: Address,
+    pool: Address
+): Promise<Address> {
+    return pda(
+        [addressEncoder.encode(vault), addressEncoder.encode(pool)],
+        DAMM_V1_PROGRAM_ID
+    )
 }
 
-export function deriveDammV2TokenVaultAddress(
-    pool: PublicKey,
-    mint: PublicKey
-): PublicKey {
+export async function deriveDammV2TokenVaultAddress(
+    pool: Address,
+    mint: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.TOKEN_VAULT), mint.toBuffer(), pool.toBuffer()],
+        [
+            SEED.TOKEN_VAULT,
+            addressEncoder.encode(mint),
+            addressEncoder.encode(pool),
+        ],
         DAMM_V2_PROGRAM_ID
     )
 }
 
 /** The dynamic vault of a mint and its token vault and LP mint. */
-export const deriveVaultPdas = (
-    tokenMint: PublicKey
-): { vaultPda: PublicKey; tokenVaultPda: PublicKey; lpMintPda: PublicKey } => {
-    const vaultPda = pda(
+export const deriveVaultPdas = async (
+    tokenMint: Address
+): Promise<{
+    vaultPda: Address
+    tokenVaultPda: Address
+    lpMintPda: Address
+}> => {
+    const vaultPda = await pda(
         [
-            Buffer.from(SEED.VAULT),
-            tokenMint.toBuffer(),
-            BASE_ADDRESS.toBuffer(),
+            SEED.VAULT,
+            addressEncoder.encode(tokenMint),
+            addressEncoder.encode(BASE_ADDRESS),
         ],
         VAULT_PROGRAM_ID
     )
     return {
         vaultPda,
-        tokenVaultPda: pda(
-            [Buffer.from(SEED.TOKEN_VAULT), vaultPda.toBuffer()],
+        tokenVaultPda: await pda(
+            [SEED.TOKEN_VAULT, addressEncoder.encode(vaultPda)],
             VAULT_PROGRAM_ID
         ),
-        lpMintPda: pda(
-            [Buffer.from(SEED.LP_MINT), vaultPda.toBuffer()],
+        lpMintPda: await pda(
+            [SEED.LP_MINT, addressEncoder.encode(vaultPda)],
             VAULT_PROGRAM_ID
         ),
     }
 }
 
-export function deriveDammV1LpMintAddress(pool: PublicKey): PublicKey {
-    return pda([Buffer.from(SEED.LP_MINT), pool.toBuffer()], DAMM_V1_PROGRAM_ID)
+export async function deriveDammV1LpMintAddress(
+    pool: Address
+): Promise<Address> {
+    return pda([SEED.LP_MINT, addressEncoder.encode(pool)], DAMM_V1_PROGRAM_ID)
 }
 
-export function derivePositionAddress(positionNft: PublicKey): PublicKey {
+export async function derivePositionAddress(
+    positionNft: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.POSITION), positionNft.toBuffer()],
+        [SEED.POSITION, addressEncoder.encode(positionNft)],
         DAMM_V2_PROGRAM_ID
     )
 }
 
-export function derivePositionNftAccount(
-    positionNftMint: PublicKey
-): PublicKey {
+export async function derivePositionNftAccount(
+    positionNftMint: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.POSITION_NFT_ACCOUNT), positionNftMint.toBuffer()],
+        [SEED.POSITION_NFT_ACCOUNT, addressEncoder.encode(positionNftMint)],
         DAMM_V2_PROGRAM_ID
     )
 }
 
-export function deriveDammV1LockEscrowAddress(
-    dammPool: PublicKey,
-    owner: PublicKey
-): PublicKey {
+export async function deriveDammV1LockEscrowAddress(
+    dammPool: Address,
+    owner: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.LOCK_ESCROW), dammPool.toBuffer(), owner.toBuffer()],
+        [
+            SEED.LOCK_ESCROW,
+            addressEncoder.encode(dammPool),
+            addressEncoder.encode(owner),
+        ],
         DAMM_V1_PROGRAM_ID
     )
 }
 
 /** The locker escrow for a base key, see deriveBaseKeyForLocker. */
-export function deriveLockerEscrowAddress(base: PublicKey): PublicKey {
-    return pda([Buffer.from(SEED.ESCROW), base.toBuffer()], LOCKER_PROGRAM_ID)
+export async function deriveLockerEscrowAddress(
+    base: Address
+): Promise<Address> {
+    return pda([SEED.ESCROW, addressEncoder.encode(base)], LOCKER_PROGRAM_ID)
 }
 
-export function deriveDammV1ProtocolFeeAddress(
-    mint: PublicKey,
-    pool: PublicKey
-): PublicKey {
+export async function deriveDammV1ProtocolFeeAddress(
+    mint: Address,
+    pool: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.FEE), mint.toBuffer(), pool.toBuffer()],
+        [SEED.FEE, addressEncoder.encode(mint), addressEncoder.encode(pool)],
         DAMM_V1_PROGRAM_ID
     )
 }
 
 /** The base key the program uses for a pool's locker escrow. */
-export function deriveBaseKeyForLocker(virtualPool: PublicKey): PublicKey {
+export async function deriveBaseKeyForLocker(
+    virtualPool: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.BASE_LOCKER), virtualPool.toBuffer()],
+        [SEED.BASE_LOCKER, addressEncoder.encode(virtualPool)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
@@ -275,18 +306,20 @@ export function deriveBaseKeyForLocker(virtualPool: PublicKey): PublicKey {
  * The DBC token badge of a mint. Passed as remaining account 0 when creating
  * a config or pool whose quote mint is not permissionless-supported.
  */
-export function deriveTokenBadgeAddress(tokenMint: PublicKey): PublicKey {
+export async function deriveTokenBadgeAddress(
+    tokenMint: Address
+): Promise<Address> {
     return pda(
-        [Buffer.from(SEED.TOKEN_BADGE), tokenMint.toBuffer()],
+        [SEED.TOKEN_BADGE, addressEncoder.encode(tokenMint)],
         DYNAMIC_BONDING_CURVE_PROGRAM_ID
     )
 }
 
 /** Remaining accounts for the optional DBC token badge (index 0). */
 export function getTokenBadgeRemainingAccounts(
-    tokenBadge?: PublicKey
+    tokenBadge?: Address
 ): AccountMeta[] {
     return tokenBadge
-        ? [{ pubkey: tokenBadge, isSigner: false, isWritable: false }]
+        ? [{ address: tokenBadge, role: AccountRole.READONLY }]
         : []
 }

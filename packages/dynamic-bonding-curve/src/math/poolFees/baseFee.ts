@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { TradeDirection, BaseFeeMode, type BaseFeeHandler } from '../../types'
 import {
     getFeeNumeratorFromIncludedAmount,
@@ -13,19 +12,19 @@ import { ProgramError } from '../errors'
 
 export class FeeRateLimiter implements BaseFeeHandler {
     constructor(
-        public cliffFeeNumerator: BN,
+        public cliffFeeNumerator: bigint,
         public feeIncrementBps: number,
-        public maxLimiterDuration: BN,
-        public referenceAmount: BN
+        public maxLimiterDuration: bigint,
+        public referenceAmount: bigint
     ) {}
 
-    getMinBaseFeeNumerator(): BN {
+    getMinBaseFeeNumerator(): bigint {
         return this.cliffFeeNumerator
     }
 
     private isApplied(
-        currentPoint: BN,
-        activationPoint: BN,
+        currentPoint: bigint,
+        activationPoint: bigint,
         tradeDirection: TradeDirection
     ): boolean {
         return isRateLimiterApplied(
@@ -34,40 +33,40 @@ export class FeeRateLimiter implements BaseFeeHandler {
             tradeDirection,
             this.maxLimiterDuration,
             this.referenceAmount,
-            new BN(this.feeIncrementBps)
+            BigInt(this.feeIncrementBps)
         )
     }
 
     getBaseFeeNumeratorFromIncludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN,
+        currentPoint: bigint,
+        activationPoint: bigint,
         tradeDirection: TradeDirection,
-        includedFeeAmount: BN
-    ): BN {
+        includedFeeAmount: bigint
+    ): bigint {
         if (!this.isApplied(currentPoint, activationPoint, tradeDirection)) {
             return this.cliffFeeNumerator
         }
         return getFeeNumeratorFromIncludedAmount(
             this.cliffFeeNumerator,
             this.referenceAmount,
-            new BN(this.feeIncrementBps),
+            BigInt(this.feeIncrementBps),
             includedFeeAmount
         )
     }
 
     getBaseFeeNumeratorFromExcludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN,
+        currentPoint: bigint,
+        activationPoint: bigint,
         tradeDirection: TradeDirection,
-        excludedFeeAmount: BN
-    ): BN {
+        excludedFeeAmount: bigint
+    ): bigint {
         if (!this.isApplied(currentPoint, activationPoint, tradeDirection)) {
             return this.cliffFeeNumerator
         }
         return getFeeNumeratorFromExcludedAmount(
             this.cliffFeeNumerator,
             this.referenceAmount,
-            new BN(this.feeIncrementBps),
+            BigInt(this.feeIncrementBps),
             excludedFeeAmount
         )
     }
@@ -75,14 +74,14 @@ export class FeeRateLimiter implements BaseFeeHandler {
 
 export class FeeScheduler implements BaseFeeHandler {
     constructor(
-        public cliffFeeNumerator: BN,
+        public cliffFeeNumerator: bigint,
         public numberOfPeriod: number,
-        public periodFrequency: BN,
-        public reductionFactor: BN,
+        public periodFrequency: bigint,
+        public reductionFactor: bigint,
         public feeSchedulerMode: BaseFeeMode
     ) {}
 
-    getMinBaseFeeNumerator(): BN {
+    getMinBaseFeeNumerator(): bigint {
         return getFeeSchedulerMinBaseFeeNumerator(
             this.cliffFeeNumerator,
             this.numberOfPeriod,
@@ -93,9 +92,9 @@ export class FeeScheduler implements BaseFeeHandler {
 
     // a scheduler's fee depends on the point, not on the amount
     getBaseFeeNumeratorFromIncludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN
-    ): BN {
+        currentPoint: bigint,
+        activationPoint: bigint
+    ): bigint {
         return getBaseFeeNumerator(
             this.cliffFeeNumerator,
             this.numberOfPeriod,
@@ -108,9 +107,9 @@ export class FeeScheduler implements BaseFeeHandler {
     }
 
     getBaseFeeNumeratorFromExcludedFeeAmount(
-        currentPoint: BN,
-        activationPoint: BN
-    ): BN {
+        currentPoint: bigint,
+        activationPoint: bigint
+    ): bigint {
         return this.getBaseFeeNumeratorFromIncludedFeeAmount(
             currentPoint,
             activationPoint
@@ -124,10 +123,10 @@ export class FeeScheduler implements BaseFeeHandler {
  * feeIncrementBps, maxLimiterDuration and referenceAmount.
  */
 export function getBaseFeeHandler(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     firstFactor: number,
-    secondFactor: BN,
-    thirdFactor: BN,
+    secondFactor: bigint,
+    thirdFactor: bigint,
     baseFeeMode: BaseFeeMode
 ): BaseFeeHandler {
     switch (baseFeeMode) {

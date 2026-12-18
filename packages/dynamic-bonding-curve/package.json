@@ -1,6 +1,6 @@
 {
   "name": "@meteora-ag/dynamic-bonding-curve-sdk",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -37,7 +37,7 @@
     "test:watch": "vitest",
     "check-types": "tsc --noEmit",
     "lint": "eslint .",
-    "start-validator": "solana-test-validator --reset --bpf-program dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN tests/fixtures/dynamic_bonding_curve.so --bpf-program cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG tests/fixtures/cp_amm.so --bpf-program Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB tests/fixtures/amm.so --bpf-program LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn tests/fixtures/locker.so --bpf-program metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s tests/fixtures/metaplex.so --bpf-program 24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi tests/fixtures/mercurial_vault.so --bpf-program EBZDYx7599krFc4m2govwBdZcicr4GgepqC78m71nsHS tests/fixtures/transfer_hook_counter.so"
+    "generate": "node codama.mjs"
   },
   "exports": {
     ".": {
@@ -52,22 +52,25 @@
     }
   },
   "devDependencies": {
+    "@codama/nodes-from-anchor": "^1.5.6",
+    "@codama/renderers-js": "^2.9.1",
     "@meteora-ag/ts-sdk-config": "workspace:*",
-    "@types/bn.js": "^5.1.6",
+    "@solana/kit": "^8.6.0",
     "@types/node": "^25.0.3",
+    "codama": "^1.11.0",
     "eslint": "^9.24.0",
+    "litesvm": "1.6.1",
     "tsup": "^8.4.0",
     "tsx": "^4.19.3",
     "vitest": "^3.2.7"
   },
   "peerDependencies": {
+    "@solana/kit": "^8.6.0",
     "typescript": "^5"
   },
   "dependencies": {
-    "@coral-xyz/anchor": "^0.31.0",
-    "@solana/spl-token": "^0.4.13",
-    "@solana/web3.js": "^1.98.0",
-    "bn.js": "^5.2.1",
+    "@solana-program/system": "^0.16.0",
+    "@solana-program/token-2022": "^0.20.2",
     "decimal.js": "^10.5.0"
   },
   "typesVersions": {

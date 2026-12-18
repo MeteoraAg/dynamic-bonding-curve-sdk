@@ -8,7 +8,7 @@ export type Amm = {
     address: 'Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB'
     metadata: {
         name: 'amm'
-        version: '0.5.3'
+        version: '0.5.8'
         spec: '0.1.0'
         description: 'Mercurial Dynamic AMM'
     }
@@ -511,6 +511,65 @@ export type Amm = {
             ]
         },
         {
+            name: 'claimProtocolFee2'
+            docs: ['Claim protocol fee 2']
+            discriminator: [235, 194, 54, 69, 65, 10, 236, 112]
+            accounts: [
+                {
+                    name: 'receiverTokenAccount'
+                    docs: [
+                        'Receiver token account for the claimed token. Validated through the protocol_fee program.',
+                    ]
+                    writable: true
+                },
+                {
+                    name: 'tokenAMint'
+                    relations: ['pool']
+                },
+                {
+                    name: 'tokenBMint'
+                    relations: ['pool']
+                },
+                {
+                    name: 'tokenAProgram'
+                    address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+                },
+                {
+                    name: 'tokenBProgram'
+                    address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+                },
+                {
+                    name: 'pool'
+                    docs: ['Pool account (PDA)']
+                },
+                {
+                    name: 'protocolTokenAFee'
+                    writable: true
+                    relations: ['pool']
+                },
+                {
+                    name: 'protocolTokenBFee'
+                    writable: true
+                    relations: ['pool']
+                },
+                {
+                    name: 'aVaultLp'
+                    relations: ['pool']
+                },
+                {
+                    name: 'signer'
+                    signer: true
+                    address: 'FkU5rQCWQM131skHCpcEbK8P1JrQGsBgqXe55w525SSF'
+                },
+            ]
+            args: [
+                {
+                    name: 'maxAmount'
+                    type: 'u64'
+                },
+            ]
+        },
+        {
             name: 'closeConfig'
             docs: ['Close config']
             discriminator: [145, 9, 72, 157, 95, 125, 61, 85]
@@ -599,7 +658,7 @@ export type Amm = {
                             },
                             {
                                 kind: 'arg'
-                                path: 'config_parameters.index'
+                                path: 'configParameters.index'
                             },
                         ]
                     }
@@ -3488,7 +3547,7 @@ export type Amm = {
                 },
                 {
                     name: 'signer'
-                    docs: ['operator']
+                    docs: ['Operator']
                     signer: true
                 },
                 {
@@ -3543,6 +3602,10 @@ export type Amm = {
         {
             name: 'claimFee'
             discriminator: [75, 122, 154, 48, 140, 74, 123, 163]
+        },
+        {
+            name: 'claimProtocolFee2'
+            discriminator: [45, 244, 0, 189, 44, 147, 96, 67]
         },
         {
             name: 'closeConfig'
@@ -3916,6 +3979,26 @@ export type Amm = {
             name: 'invalidZapAccounts'
             msg: 'Invalid zap accounts'
         },
+        {
+            code: 6062
+            name: 'invalidClaimProtocolFeeAccounts'
+            msg: 'Invalid claim protocol fee accounts'
+        },
+        {
+            code: 6063
+            name: 'lpMintSupplyAccountingNotPatched'
+            msg: 'Pool LP mint supply accounting is not patched'
+        },
+        {
+            code: 6064
+            name: 'invalidLpOwner'
+            msg: 'User is not the owner of the pool LP token account'
+        },
+        {
+            code: 6065
+            name: 'invalidVaultLpSupplyAccounting'
+            msg: 'Invalid vault LP supply accounting'
+        },
     ]
     types: [
         {
@@ -4034,6 +4117,35 @@ export type Amm = {
                     {
                         name: 'bFee'
                         docs: ['B fee']
+                        type: 'u64'
+                    },
+                ]
+            }
+        },
+        {
+            name: 'claimProtocolFee2'
+            docs: ['Claim protocol fee 2']
+            type: {
+                kind: 'struct'
+                fields: [
+                    {
+                        name: 'pool'
+                        docs: ['Pool address']
+                        type: 'pubkey'
+                    },
+                    {
+                        name: 'receiverTokenAccount'
+                        docs: ['Receiver token account']
+                        type: 'pubkey'
+                    },
+                    {
+                        name: 'tokenMint'
+                        docs: ['Token mint']
+                        type: 'pubkey'
+                    },
+                    {
+                        name: 'amount'
+                        docs: ['Amount of protocol fee being withdrawn']
                         type: 'u64'
                     },
                 ]
@@ -4262,7 +4374,7 @@ export type Amm = {
                     },
                     {
                         name: 'padding'
-                        docs: ['padding']
+                        docs: ['Padding']
                         type: {
                             array: ['u8', 90]
                         }
@@ -4323,7 +4435,7 @@ export type Amm = {
         },
         {
             name: 'lock'
-            docs: ['lock']
+            docs: ['Lock']
             type: {
                 kind: 'struct'
                 fields: [
@@ -4524,7 +4636,7 @@ export type Amm = {
                         name: 'padding1'
                         docs: ['Padding 1']
                         type: {
-                            array: ['u64', 21]
+                            array: ['u64', 20]
                         }
                     },
                     {
@@ -4722,6 +4834,11 @@ export type Amm = {
                                 name: 'partnerInfo'
                             }
                         }
+                    },
+                    {
+                        name: 'lpMintSupply'
+                        docs: ['LP mint supply tracked by the pool']
+                        type: 'u64'
                     },
                     {
                         name: 'padding'
@@ -5090,7 +5207,30 @@ export type Amm = {
                             'The list of strategy addresses that vault supports, vault can support up to MAX_STRATEGY strategies at the same time.',
                         ]
                         type: {
-                            array: ['pubkey', 30]
+                            array: ['pubkey', 29]
+                        }
+                    },
+                    {
+                        name: 'version'
+                        docs: [
+                            'Vault version. 0 = legacy (LP supply from lp_mint.supply), 1 = LP supply tracked in `total_lp_supply`',
+                        ]
+                        type: 'u8'
+                    },
+                    {
+                        name: 'totalLpSupply'
+                        docs: [
+                            'Total LP supply tracked by the vault (only valid when version = 1)',
+                        ]
+                        type: 'u64'
+                    },
+                    {
+                        name: 'padding0'
+                        docs: [
+                            'Padding, keeps the layout compatible with the legacy 30th strategy slot',
+                        ]
+                        type: {
+                            array: ['u8', 23]
                         }
                     },
                     {
@@ -5130,12 +5270,12 @@ export type Amm = {
                 fields: [
                     {
                         name: 'vaultBump'
-                        docs: ['vaultBump']
+                        docs: ['vault_bump']
                         type: 'u8'
                     },
                     {
                         name: 'tokenVaultBump'
-                        docs: ['tokenVaultBump']
+                        docs: ['token_vault_bump']
                         type: 'u8'
                     },
                 ]

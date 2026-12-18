@@ -1,5 +1,5 @@
-import BN from 'bn.js'
 import {
+    DEFAULT_ADDRESS,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     MAX_CREATOR_MIGRATION_FEE_PERCENTAGE,
     MAX_CURVE_POINT,
@@ -22,7 +22,12 @@ import {
     U64_MAX,
 } from '../constants'
 import { getBaseTransferFee, type EpochTransferFee } from '../math/transferFee'
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@solana/spl-token'
+import { fetchEncodedAccount, type Address } from '@solana/kit'
+import {
+    TOKEN_2022_PROGRAM_ADDRESS,
+    TOKEN_PROGRAM_ADDRESS,
+} from '@solana-program/token-2022'
+import type { DbcRpc } from './chain'
 import {
     ActivationType,
     BaseFeeMode,
@@ -46,7 +51,6 @@ import {
     type CreateConfigParams,
     type TransferFeeParameters,
 } from '../types'
-import { Connection, PublicKey } from '@solana/web3.js'
 import {
     getMigrationBaseToken,
     getMigrationQuoteAmountFromThreshold,
@@ -97,7 +101,7 @@ export function assertConfigAllowsNewPool(params: {
 
 /** Validate base fee, scheduler, and dynamic fee settings for a pool config. */
 function validatePoolFees(poolFees: PoolFeeParameters): boolean {
-    if (poolFees.baseFee.cliffFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR))) {
+    if (poolFees.baseFee.cliffFeeNumerator < BigInt(MIN_FEE_NUMERATOR)) {
         return false
     }
 
@@ -108,8 +112,8 @@ function validatePoolFees(poolFees: PoolFeeParameters): boolean {
         if (
             !validateFeeScheduler(
                 poolFees.baseFee.firstFactor,
-                new BN(poolFees.baseFee.secondFactor),
-                new BN(poolFees.baseFee.thirdFactor),
+                poolFees.baseFee.secondFactor,
+                poolFees.baseFee.thirdFactor,
                 poolFees.baseFee.cliffFeeNumerator,
                 poolFees.baseFee.baseFeeMode
             )
@@ -130,20 +134,20 @@ function validatePoolFees(poolFees: PoolFeeParameters): boolean {
 /** Validate fee scheduler parameters and resulting fee bounds. */
 export function validateFeeScheduler(
     numberOfPeriod: number,
-    periodFrequency: BN,
-    reductionFactor: BN,
-    cliffFeeNumerator: BN,
+    periodFrequency: bigint,
+    reductionFactor: bigint,
+    cliffFeeNumerator: bigint,
     baseFeeMode: BaseFeeMode
 ): boolean {
     if (
-        !periodFrequency.eq(new BN(0)) ||
+        periodFrequency !== 0n ||
         numberOfPeriod !== 0 ||
-        !reductionFactor.eq(new BN(0))
+        reductionFactor !== 0n
     ) {
         if (
             numberOfPeriod === 0 ||
-            periodFrequency.eq(new BN(0)) ||
-            reductionFactor.eq(new BN(0))
+            periodFrequency === 0n ||
+            reductionFactor === 0n
         ) {
             return false
         }
@@ -156,8 +160,8 @@ export function validateFeeScheduler(
         baseFeeMode
     )
     if (
-        minFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-        cliffFeeNumerator.gt(new BN(MAX_FEE_NUMERATOR))
+        minFeeNumerator < BigInt(MIN_FEE_NUMERATOR) ||
+        cliffFeeNumerator > BigInt(MAX_FEE_NUMERATOR)
     ) {
         return false
     }
@@ -169,7 +173,7 @@ function validateDynamicFee(dynamicFee: DynamicFeeParameters | null): boolean {
     if (!dynamicFee) return true
 
     if (dynamicFee.binStep !== BIN_STEP_BPS_DEFAULT) return false
-    if (!dynamicFee.binStepU128.eq(BIN_STEP_BPS_U128_DEFAULT)) return false
+    if (dynamicFee.binStepU128 !== BIN_STEP_BPS_U128_DEFAULT) return false
     if (dynamicFee.filterPeriod >= dynamicFee.decayPeriod) return false
     if (dynamicFee.reductionFactor > MAX_BASIS_POINT) return false
     if (dynamicFee.variableFeeControl > U24_MAX) return false
@@ -247,8 +251,8 @@ function validateLPPercentages(
  * Validate curve point ordering, liquidity, and supported sqrt price bounds.
  */
 export function validateCurve(
-    curve: Array<{ sqrtPrice: BN; liquidity: BN }>,
-    sqrtStartPrice: BN
+    curve: Array<{ sqrtPrice: bigint; liquidity: bigint }>,
+    sqrtStartPrice: bigint
 ): boolean {
     if (curve.length === 0 || curve.length > MAX_CURVE_POINT) {
         return false
@@ -256,16 +260,13 @@ export function validateCurve(
 
     let previousSqrtPrice = sqrtStartPrice
     for (const point of curve) {
-        if (
-            point.sqrtPrice.lte(previousSqrtPrice) ||
-            point.liquidity.lte(new BN(0))
-        ) {
+        if (point.sqrtPrice <= previousSqrtPrice || point.liquidity <= 0n) {
             return false
         }
         previousSqrtPrice = point.sqrtPrice
     }
 
-    return previousSqrtPrice.lte(MAX_SQRT_PRICE)
+    return previousSqrtPrice <= MAX_SQRT_PRICE
 }
 
 /**
@@ -273,13 +274,13 @@ export function validateCurve(
  */
 function validateTokenSupply(
     tokenSupply: {
-        preMigrationTokenSupply: BN
-        postMigrationTokenSupply: BN
+        preMigrationTokenSupply: bigint
+        postMigrationTokenSupply: bigint
     },
-    swapBaseAmount: BN,
-    migrationBaseAmount: BN,
+    swapBaseAmount: bigint,
+    migrationBaseAmount: bigint,
     lockedVesting: LockedVestingParameters,
-    swapBaseAmountBuffer: BN
+    swapBaseAmountBuffer: bigint
 ): boolean {
     const minimumBaseSupplyWithBuffer = getTotalTokenSupply(
         swapBaseAmountBuffer,
@@ -294,13 +295,10 @@ function validateTokenSupply(
     )
 
     return !(
-        minimumBaseSupplyWithoutBuffer.gt(
-            tokenSupply.postMigrationTokenSupply
-        ) ||
-        tokenSupply.postMigrationTokenSupply.gt(
-            tokenSupply.preMigrationTokenSupply
-        ) ||
-        minimumBaseSupplyWithBuffer.gt(tokenSupply.preMigrationTokenSupply)
+        minimumBaseSupplyWithoutBuffer > tokenSupply.postMigrationTokenSupply ||
+        tokenSupply.postMigrationTokenSupply >
+            tokenSupply.preMigrationTokenSupply ||
+        minimumBaseSupplyWithBuffer > tokenSupply.preMigrationTokenSupply
     )
 }
 
@@ -329,44 +327,41 @@ export function hasMintAuthority(option: TokenAuthorityOption): boolean {
  * Return whether a transfer-hook program is not DBC, SPL Token, SPL Token-2022, or the default pubkey.
  */
 export function validateTransferHookProgram(
-    transferHookProgram: PublicKey
+    transferHookProgram: Address
 ): boolean {
     return ![
-        PublicKey.default,
+        DEFAULT_ADDRESS,
         DYNAMIC_BONDING_CURVE_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        TOKEN_2022_PROGRAM_ID,
-    ].some((program) => program.equals(transferHookProgram))
+        TOKEN_PROGRAM_ADDRESS,
+        TOKEN_2022_PROGRAM_ADDRESS,
+    ].some((program) => program === transferHookProgram)
 }
 
 /**
  * Return whether a transfer-hook program is valid and resolves to an executable account.
  */
 export async function validateTransferHookProgramExecutable(
-    connection: Connection,
-    transferHookProgram: PublicKey
+    rpc: DbcRpc,
+    transferHookProgram: Address
 ): Promise<boolean> {
     if (!validateTransferHookProgram(transferHookProgram)) {
         return false
     }
-    const accountInfo = await connection.getAccountInfo(transferHookProgram)
-    if (!accountInfo) {
-        return false
-    }
-    return accountInfo.executable
+    const account = await fetchEncodedAccount(rpc, transferHookProgram)
+    return account.exists && account.executable
 }
 
 /**
  * Return whether the pool creation fee is zero or within the supported lamport range.
  */
-function validatePoolCreationFee(poolCreationFee: BN): boolean {
-    if (poolCreationFee.eq(new BN(0))) {
+function validatePoolCreationFee(poolCreationFee: bigint): boolean {
+    if (poolCreationFee === 0n) {
         return true
     }
 
     return (
-        poolCreationFee.gte(new BN(MIN_POOL_CREATION_FEE)) &&
-        poolCreationFee.lte(new BN(MAX_POOL_CREATION_FEE))
+        poolCreationFee >= BigInt(MIN_POOL_CREATION_FEE) &&
+        poolCreationFee <= BigInt(MAX_POOL_CREATION_FEE)
     )
 }
 
@@ -413,14 +408,12 @@ function validateLiquidityVestingInfo(
         cliffDuration,
     } = getDammV2VestingParameters(vestingInfo)
 
-    if (liquidityPerPeriod.gt(new BN(0)) && vestingInfo.frequency === 0) {
+    if (liquidityPerPeriod > 0n && vestingInfo.frequency === 0) {
         return false
     }
 
-    const totalPeriodicLiquidity = liquidityPerPeriod.mul(
-        new BN(numberOfPeriods)
-    )
-    if (totalPeriodicLiquidity.gt(totalVestedLiquidity)) {
+    const totalPeriodicLiquidity = liquidityPerPeriod * BigInt(numberOfPeriods)
+    if (totalPeriodicLiquidity > totalVestedLiquidity) {
         return false
     }
 
@@ -428,7 +421,7 @@ function validateLiquidityVestingInfo(
 
     return (
         vestingDuration <= MAX_LOCK_DURATION_IN_SECONDS &&
-        totalVestedLiquidity.gt(new BN(0))
+        totalVestedLiquidity > 0n
     )
 }
 
@@ -459,7 +452,7 @@ function isZeroMarketCapFeeScheduler(
         params.numberOfPeriod === 0 &&
         params.sqrtPriceStepBps === 0 &&
         params.schedulerExpirationDuration === 0 &&
-        params.reductionFactor.isZero()
+        params.reductionFactor === 0n
     )
 }
 
@@ -553,7 +546,7 @@ export function validateMigratedPoolFee(
                     numberOfPeriod: 0,
                     sqrtPriceStepBps: 0,
                     schedulerExpirationDuration: 0,
-                    reductionFactor: new BN(0),
+                    reductionFactor: 0n,
                 },
                 migratedPoolFee.poolFeeBps
             ) === undefined
@@ -570,7 +563,7 @@ export function validateMigratedPoolFee(
 export function validateTransferFeeParameters(
     transferFeeParameters: TransferFeeParameters,
     tokenType: number,
-    feeClaimer?: PublicKey
+    feeClaimer?: Address
 ): void {
     const {
         transferFeeBasisPoints,
@@ -611,7 +604,7 @@ export function validateTransferFeeParameters(
         withheldAuthority === TransferFeeWithheldAuthority.Partner ||
         migratedTransferFeeAuthorityOption ===
             MigratedTransferFeeAuthorityOption.Partner
-    if (isPartnerAuthority && feeClaimer?.equals(PublicKey.default)) {
+    if (isPartnerAuthority && feeClaimer === DEFAULT_ADDRESS) {
         throw new Error(ProgramError.InvalidFeeClaimer)
     }
 }
@@ -625,9 +618,8 @@ function validateTransferFeeConfigMode(configParam: {
     const tokenSupply = configParam.tokenSupply
     if (
         !tokenSupply ||
-        !tokenSupply.preMigrationTokenSupply.eq(
+        tokenSupply.preMigrationTokenSupply !==
             tokenSupply.postMigrationTokenSupply
-        )
     ) {
         throw new Error('Transfer fee configs require a constant token supply')
     }
@@ -659,11 +651,11 @@ export function validateConfigParameters(
     >,
     options: {
         isTransferHook?: boolean
-        transferHookProgram?: PublicKey
+        transferHookProgram?: Address
         transferFeeParameters?: TransferFeeParameters | null
         quoteMintHasTransferFee?: boolean
         quoteEpochTransferFee?: EpochTransferFee | null
-        feeClaimer?: PublicKey
+        feeClaimer?: Address
     } = {}
 ): void {
     const {
@@ -777,12 +769,12 @@ export function validateConfigParameters(
     }
 
     // curve shape is checked before any curve math runs on it
-    if (configParam.migrationQuoteThreshold.lte(new BN(0))) {
+    if (configParam.migrationQuoteThreshold <= 0n) {
         throw new Error(ProgramError.InvalidQuoteThreshold)
     }
     if (
-        configParam.sqrtStartPrice.lt(MIN_SQRT_PRICE) ||
-        configParam.sqrtStartPrice.gte(MAX_SQRT_PRICE)
+        configParam.sqrtStartPrice < MIN_SQRT_PRICE ||
+        configParam.sqrtStartPrice >= MAX_SQRT_PRICE
     ) {
         throw new Error(ProgramError.InvalidCurve)
     }
@@ -795,7 +787,7 @@ export function validateConfigParameters(
         configParam.sqrtStartPrice,
         configParam.curve
     )
-    if (sqrtMigrationPrice.gte(MAX_SQRT_PRICE)) {
+    if (sqrtMigrationPrice >= MAX_SQRT_PRICE) {
         throw new Error(ProgramError.InvalidCurve)
     }
 
@@ -804,7 +796,7 @@ export function validateConfigParameters(
         sqrtMigrationPrice,
         configParam.curve
     )
-    if (swapBaseAmountForCurve.gt(U64_MAX)) {
+    if (swapBaseAmountForCurve > U64_MAX) {
         throw new Error(ProgramError.TypeCastFailed)
     }
     const migratedCollectFeeMode = configParam.migratedPoolFee.collectFeeMode
@@ -817,10 +809,7 @@ export function validateConfigParameters(
         configParam.migrationOption,
         migratedCollectFeeMode
     )
-    if (
-        swapBaseAmountForCurve.lte(new BN(0)) ||
-        migrationBaseAmountForCurve.lte(new BN(0))
-    ) {
+    if (swapBaseAmountForCurve <= 0n || migrationBaseAmountForCurve <= 0n) {
         throw new Error(ProgramError.InvalidCurve)
     }
 
@@ -859,16 +848,16 @@ export function validateConfigParameters(
     if (!isDefaultLockedVesting(configParam.lockedVesting)) {
         const totalAmount = getTotalVestingAmount(configParam.lockedVesting)
         if (
-            configParam.lockedVesting.frequency.isZero() ||
-            totalAmount.isZero() ||
-            totalAmount.gt(U64_MAX)
+            configParam.lockedVesting.frequency === 0n ||
+            totalAmount === 0n ||
+            totalAmount > U64_MAX
         ) {
             throw new Error(ProgramError.InvalidVestingParameters)
         }
     }
 
     if (configParam.tokenSupply) {
-        if (configParam.leftoverReceiver.equals(PublicKey.default)) {
+        if (configParam.leftoverReceiver === DEFAULT_ADDRESS) {
             throw new Error(ProgramError.InvalidLeftoverAddress)
         }
         const swapBaseAmountBuffer = getSwapAmountWithBuffer(
@@ -891,7 +880,7 @@ export function validateConfigParameters(
 
     // Token-2022 rejects the default pubkey as an authority
     if (
-        feeClaimer?.equals(PublicKey.default) &&
+        feeClaimer === DEFAULT_ADDRESS &&
         configParam.tokenType === TokenType.Token2022 &&
         (configParam.tokenUpdateAuthority ===
             TokenAuthorityOption.PartnerUpdateAuthority ||
@@ -926,8 +915,8 @@ export function validateConfigParameters(
     }
 }
 
-export function validateSwapAmount(amountIn: BN): void {
-    if (amountIn.lte(new BN(0))) {
+export function validateSwapAmount(amountIn: bigint): void {
+    if (amountIn <= 0n) {
         throw new Error(ProgramError.AmountIsZero)
     }
 }
@@ -969,9 +958,7 @@ function findMigratedPoolBaseFeeModeError(
             migratedPoolMarketCapFeeSchedulerParams.sqrtPriceStepBps <= 0 ||
             migratedPoolMarketCapFeeSchedulerParams.schedulerExpirationDuration <=
                 0 ||
-            migratedPoolMarketCapFeeSchedulerParams.reductionFactor.lte(
-                new BN(0)
-            )
+            migratedPoolMarketCapFeeSchedulerParams.reductionFactor <= 0n
         ) {
             return 'numberOfPeriod, sqrtPriceStepBps, schedulerExpirationDuration, and reductionFactor must all be greater than zero for a market cap scheduler base fee mode'
         }
@@ -987,10 +974,10 @@ function findMigratedPoolBaseFeeModeError(
                 ? BaseFeeMode.FeeSchedulerLinear
                 : BaseFeeMode.FeeSchedulerExponential
         const cliffFeeNumerator = toNumerator(
-            new BN(poolFeeBps),
-            new BN(FEE_DENOMINATOR)
+            BigInt(poolFeeBps),
+            BigInt(FEE_DENOMINATOR)
         )
-        let minFeeNumerator: BN
+        let minFeeNumerator: bigint
         try {
             minFeeNumerator = getFeeSchedulerMinBaseFeeNumerator(
                 cliffFeeNumerator,
@@ -1003,8 +990,8 @@ function findMigratedPoolBaseFeeModeError(
             return (error as Error).message
         }
 
-        return minFeeNumerator.lt(new BN(DAMM_V2_MIN_FEE_NUMERATOR)) ||
-            cliffFeeNumerator.gt(new BN(DAMM_V2_MAX_FEE_NUMERATOR))
+        return minFeeNumerator < BigInt(DAMM_V2_MIN_FEE_NUMERATOR) ||
+            cliffFeeNumerator > BigInt(DAMM_V2_MAX_FEE_NUMERATOR)
             ? 'Invalid market cap fee scheduler fee bounds'
             : undefined
     }

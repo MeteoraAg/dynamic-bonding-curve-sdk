@@ -4,7 +4,7 @@ import { config } from "@meteora-ag/ts-sdk-config/base";
 export default [
     ...config,
     {
-        ignores: ["scripts/**"],
+        ignores: ["scripts/**", "src/generated/**"],
     },
     {
         rules: {

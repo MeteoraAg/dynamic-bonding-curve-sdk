@@ -1,7 +1,20 @@
-import { Keypair, Connection, sendAndConfirmTransaction } from '@solana/web3.js'
+import { generateKeyPairSigner, type KeyPairSigner } from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { buildTestCurveConfig } from './utils/common'
 import { curveBaseParams } from './utils/curve'
+import { createSvmRpc } from './utils/rpc'
+import {
+    createAndFundWallet,
+    initializeSVM,
+    sendTransaction,
+} from './utils/svm'
+import {
+    createMint,
+    createNativeMint,
+    getOrCreateAssociatedTokenAccount,
+    mintTo,
+} from './utils/token'
 import {
     ActivationType,
     BaseFeeMode,
@@ -19,57 +32,44 @@ import {
     MigratedTransferFeeAuthorityOption,
     MigrationFeeOption,
     MigrationOption,
+    NATIVE_MINT,
     TransferFeeWithheldAuthority,
     TokenDecimal,
     TokenType,
     TokenAuthorityOption,
     validateConfigParameters,
 } from '../src'
-import {
-    createMint,
-    getOrCreateAssociatedTokenAccount,
-    mintTo,
-    NATIVE_MINT,
-} from '@solana/spl-token'
-import BN from 'bn.js'
 import { MIN_LOCKED_LIQUIDITY_BPS, SECONDS_PER_DAY } from '../src/constants'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
+const leftoverReceiver = (await generateKeyPairSigner()).address
 
 describe('createConfig tests', { timeout: 60000 }, () => {
-    let partner: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
 
     beforeEach(async () => {
-        partner = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await createAndFundWallet(svm)
 
-        await fundSol(connection, partner.publicKey)
-
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
     })
 
     test('createConfig', async () => {
         const curveConfig = buildTestCurveConfig()
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...curveConfig,
         })
+        await sendTransaction(svm, instructions, partner)
 
-        createConfigTx.feePayer = partner.publicKey
-
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
-
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
-        )
+        const configState = await dbcClient.state.getPoolConfig(config.address)
         expect(configState).not.toBeNull()
         expect(configState!.version).toBe(1)
         expect(configState!.transferFeeFlag).toBe(0)
@@ -77,21 +77,23 @@ describe('createConfig tests', { timeout: 60000 }, () => {
 
     test('createConfig includes tokenBadge remaining account when provided', async () => {
         const curveConfig = buildTestCurveConfig()
-        const config = Keypair.generate()
-        const tokenBadge = deriveTokenBadgeAddress(NATIVE_MINT)
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const tokenBadge = await deriveTokenBadgeAddress(NATIVE_MINT)
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             tokenBadge,
             ...curveConfig,
         })
 
-        const createConfigIx = createConfigTx.instructions[0]
+        const createConfigIx = instructions[0]
         expect(
-            createConfigIx.keys.some((key) => key.pubkey.equals(tokenBadge))
+            createConfigIx.accounts?.some(
+                (account) => account.address === tokenBadge
+            )
         ).toBe(true)
         expect(await dbcClient.state.getTokenBadge(NATIVE_MINT)).toBeNull()
     })
@@ -106,26 +108,18 @@ describe('createConfig tests', { timeout: 60000 }, () => {
             },
         })
 
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...outputTokenCurveConfig,
         })
+        await sendTransaction(svm, instructions, partner)
 
-        createConfigTx.feePayer = partner.publicKey
-
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
-
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
-        )
+        const configState = await dbcClient.state.getPoolConfig(config.address)
         expect(configState!.migratedCollectFeeMode).toBe(
             MigratedCollectFeeMode.OutputToken
         )
@@ -150,26 +144,18 @@ describe('createConfig tests', { timeout: 60000 }, () => {
             },
         })
 
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...compoundingCurveConfig,
         })
+        await sendTransaction(svm, instructions, partner)
 
-        createConfigTx.feePayer = partner.publicKey
-
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
-
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
-        )
+        const configState = await dbcClient.state.getPoolConfig(config.address)
         expect(configState!.migratedCollectFeeMode).toBe(
             MigratedCollectFeeMode.Compounding
         )
@@ -184,13 +170,7 @@ describe('createConfig tests', { timeout: 60000 }, () => {
     })
 
     test('createConfig, createPool, and swap with a 5-decimal quote mint', async () => {
-        const quoteMint = await createMint(
-            connection,
-            partner,
-            partner.publicKey,
-            null,
-            5
-        )
+        const quoteMint = await createMint(svm, partner, 5)
         const migrationQuoteThreshold = 1_000_000_000
         const curveConfig = buildCurve({
             token: {
@@ -243,82 +223,64 @@ describe('createConfig tests', { timeout: 60000 }, () => {
             migrationQuoteThreshold,
         })
 
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint,
             ...curveConfig,
         })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
 
-        const baseMint = Keypair.generate()
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: partner.publicKey,
-            poolCreator: partner.publicKey,
-        })
-        createPoolTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            partner,
-        ])
+        await sendTransaction(svm, instructions, partner)
 
-        const amountIn = new BN(1_000_000).mul(new BN(10 ** 5))
+        const baseMint = await generateKeyPairSigner()
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: partner,
+                poolCreator: partner,
+            })
+        await sendTransaction(svm, createPoolInstructions, partner)
+
+        const amountIn = 1_000_000n * 10n ** 5n
         const partnerQuoteAccount = await getOrCreateAssociatedTokenAccount(
-            connection,
+            svm,
             partner,
             quoteMint,
-            partner.publicKey
+            partner.address
         )
-        await mintTo(
-            connection,
-            partner,
-            quoteMint,
-            partnerQuoteAccount.address,
-            partner,
-            BigInt(amountIn.toString())
-        )
+        await mintTo(svm, partner, quoteMint, partnerQuoteAccount, amountIn)
 
-        const pool = deriveDbcPoolAddress(
+        const pool = await deriveDbcPoolAddress(
             quoteMint,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
-        const swapTx = await dbcClient.pool.swap({
+        const { instructions: swapInstructions } = await dbcClient.pool.swap({
             amountIn,
-            minimumAmountOut: new BN(1),
+            minimumAmountOut: 1n,
             swapBaseForQuote: false,
-            owner: partner.publicKey,
+            owner: partner,
             pool,
             referralTokenAccount: null,
-            payer: partner.publicKey,
+            payer: partner,
         })
-        swapTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, swapTx, [partner])
+        await sendTransaction(svm, swapInstructions, partner)
 
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
+        const configState = await dbcClient.state.getPoolConfig(config.address)
+        expect(configState!.quoteMint).toBe(quoteMint)
+        expect(configState!.migrationQuoteThreshold).toBe(
+            BigInt(migrationQuoteThreshold) * 10n ** 5n
         )
-        expect(configState!.quoteMint.equals(quoteMint)).toBe(true)
-        expect(
-            configState!.migrationQuoteThreshold.eq(
-                new BN(migrationQuoteThreshold).mul(new BN(10 ** 5))
-            )
-        ).toBe(true)
 
         const virtualPool = await dbcClient.state.getPool(pool)
-        expect(virtualPool!.poolState.quoteReserve.gt(new BN(0))).toBe(true)
+        expect(virtualPool!.poolState.quoteReserve > 0n).toBe(true)
     })
 
     test('createConfig2 with a base transfer fee', async () => {
@@ -333,12 +295,12 @@ describe('createConfig tests', { timeout: 60000 }, () => {
         })
         curveConfig.tokenType = TokenType.Token2022
 
-        const config = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig2({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig2({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             transferFeeParameters: {
                 transferFeeBasisPoints: 250,
@@ -348,16 +310,9 @@ describe('createConfig tests', { timeout: 60000 }, () => {
             },
             ...curveConfig,
         })
+        await sendTransaction(svm, instructions, partner)
 
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
-
-        const configState = await dbcClient.state.getPoolConfig(
-            config.publicKey
-        )
+        const configState = await dbcClient.state.getPoolConfig(config.address)
         expect(configState!.version).toBe(1)
         expect(configState!.transferFeeFlag).toBe(1)
         expect(configState!.transferFeeBasisPoints).toBe(250)
@@ -580,7 +535,7 @@ describe('Locked Liquidity Validation Tests', () => {
         const validate = (curveConfig: ConfigParameters) =>
             validateConfigParameters({
                 ...curveConfig,
-                leftoverReceiver: Keypair.generate().publicKey,
+                leftoverReceiver,
             })
 
         test('rejects 10% vesting, which locks 999 bps at day 1', () => {

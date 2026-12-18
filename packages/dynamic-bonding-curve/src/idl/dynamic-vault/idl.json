@@ -2,7 +2,7 @@
     "address": "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi",
     "metadata": {
         "name": "vault",
-        "version": "0.9.4",
+        "version": "0.9.5",
         "spec": "0.1.0",
         "description": "Created with Anchor"
     },
@@ -834,6 +834,41 @@
             ]
         },
         {
+            "name": "migrate_vault",
+            "docs": [
+                "Move a legacy vault to version 1, which prices LP shares with a tracked LP supply. Permissionless."
+            ],
+            "discriminator": [
+                139,
+                151,
+                25,
+                211,
+                120,
+                164,
+                24,
+                215
+            ],
+            "accounts": [
+                {
+                    "name": "vault",
+                    "docs": [
+                        "Vault account"
+                    ],
+                    "writable": true
+                },
+                {
+                    "name": "lp_mint",
+                    "docs": [
+                        "LP mint of the vault"
+                    ],
+                    "relations": [
+                        "vault"
+                    ]
+                }
+            ],
+            "args": []
+        },
+        {
             "name": "remove_strategy",
             "docs": [
                 "remove a strategy"
@@ -1634,6 +1669,19 @@
                 49,
                 205
             ]
+        },
+        {
+            "name": "VaultMigrated",
+            "discriminator": [
+                184,
+                13,
+                33,
+                52,
+                25,
+                239,
+                189,
+                81
+            ]
         }
     ],
     "errors": [
@@ -1746,6 +1794,21 @@
             "code": 6021,
             "name": "UndeterminedError",
             "msg": "Undetermined error"
+        },
+        {
+            "code": 6022,
+            "name": "InvalidLpOwner",
+            "msg": "User is not the owner of the LP token account"
+        },
+        {
+            "code": 6023,
+            "name": "InvalidLpSupplyAccounting",
+            "msg": "Vault LP supply accounting is invalid"
+        },
+        {
+            "code": 6024,
+            "name": "VaultAlreadyMigrated",
+            "msg": "Vault is already migrated"
         }
     ],
     "types": [
@@ -2214,7 +2277,36 @@
                         "type": {
                             "array": [
                                 "pubkey",
-                                30
+                                29
+                            ]
+                        }
+                    },
+                    {
+                        "name": "version",
+                        "docs": [
+                            "Vault version. 0: LP shares priced with `lp_mint.supply`. 1: LP shares priced with `total_lp_supply`.",
+                            "Shares the 32 bytes of the former 30th strategy slot with `total_lp_supply` and `_padding0`."
+                        ],
+                        "type": "u8"
+                    },
+                    {
+                        "name": "total_lp_supply",
+                        "docs": [
+                            "LP supply tracked by the vault. Only changes when the vault mints or burns LP, so LP burned",
+                            "outside the vault (SPL Token lets anyone burn tokens held by the System Program or the",
+                            "incinerator) does not change the value of the remaining LP. Used when `version == 1`."
+                        ],
+                        "type": "u64"
+                    },
+                    {
+                        "name": "_padding0",
+                        "docs": [
+                            "Padding, keeps the former 30th strategy slot at 32 bytes"
+                        ],
+                        "type": {
+                            "array": [
+                                "u8",
+                                23
                             ]
                         }
                     },
@@ -2274,6 +2366,38 @@
                             "token_vault_bump"
                         ],
                         "type": "u8"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "VaultMigrated",
+            "docs": [
+                "VaultMigrated event"
+            ],
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "vault",
+                        "docs": [
+                            "vault"
+                        ],
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "version",
+                        "docs": [
+                            "version after migration"
+                        ],
+                        "type": "u8"
+                    },
+                    {
+                        "name": "total_lp_supply",
+                        "docs": [
+                            "tracked LP supply after migration"
+                        ],
+                        "type": "u64"
                     }
                 ]
             }

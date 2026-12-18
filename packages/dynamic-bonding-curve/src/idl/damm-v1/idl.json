@@ -2,7 +2,7 @@
     "address": "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB",
     "metadata": {
         "name": "amm",
-        "version": "0.5.3",
+        "version": "0.5.8",
         "spec": "0.1.0",
         "description": "Mercurial Dynamic AMM"
     },
@@ -649,6 +649,88 @@
                         "Vault program. the pool will deposit/withdraw liquidity from the vault."
                     ],
                     "address": "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi"
+                }
+            ],
+            "args": [
+                {
+                    "name": "max_amount",
+                    "type": "u64"
+                }
+            ]
+        },
+        {
+            "name": "claim_protocol_fee2",
+            "docs": [
+                "Claim protocol fee 2"
+            ],
+            "discriminator": [
+                235,
+                194,
+                54,
+                69,
+                65,
+                10,
+                236,
+                112
+            ],
+            "accounts": [
+                {
+                    "name": "receiver_token_account",
+                    "docs": [
+                        "Receiver token account for the claimed token. Validated through the protocol_fee program."
+                    ],
+                    "writable": true
+                },
+                {
+                    "name": "token_a_mint",
+                    "relations": [
+                        "pool"
+                    ]
+                },
+                {
+                    "name": "token_b_mint",
+                    "relations": [
+                        "pool"
+                    ]
+                },
+                {
+                    "name": "token_a_program",
+                    "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+                },
+                {
+                    "name": "token_b_program",
+                    "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+                },
+                {
+                    "name": "pool",
+                    "docs": [
+                        "Pool account (PDA)"
+                    ]
+                },
+                {
+                    "name": "protocol_token_a_fee",
+                    "writable": true,
+                    "relations": [
+                        "pool"
+                    ]
+                },
+                {
+                    "name": "protocol_token_b_fee",
+                    "writable": true,
+                    "relations": [
+                        "pool"
+                    ]
+                },
+                {
+                    "name": "a_vault_lp",
+                    "relations": [
+                        "pool"
+                    ]
+                },
+                {
+                    "name": "signer",
+                    "signer": true,
+                    "address": "FkU5rQCWQM131skHCpcEbK8P1JrQGsBgqXe55w525SSF"
                 }
             ],
             "args": [
@@ -4466,6 +4548,19 @@
             ]
         },
         {
+            "name": "ClaimProtocolFee2",
+            "discriminator": [
+                45,
+                244,
+                0,
+                189,
+                44,
+                147,
+                96,
+                67
+            ]
+        },
+        {
             "name": "CloseConfig",
             "discriminator": [
                 249,
@@ -4971,6 +5066,26 @@
             "code": 6061,
             "name": "InvalidZapAccounts",
             "msg": "Invalid zap accounts"
+        },
+        {
+            "code": 6062,
+            "name": "InvalidClaimProtocolFeeAccounts",
+            "msg": "Invalid claim protocol fee accounts"
+        },
+        {
+            "code": 6063,
+            "name": "LpMintSupplyAccountingNotPatched",
+            "msg": "Pool LP mint supply accounting is not patched"
+        },
+        {
+            "code": 6064,
+            "name": "InvalidLpOwner",
+            "msg": "User is not the owner of the pool LP token account"
+        },
+        {
+            "code": 6065,
+            "name": "InvalidVaultLpSupplyAccounting",
+            "msg": "Invalid vault LP supply accounting"
         }
     ],
     "types": [
@@ -5121,6 +5236,45 @@
                         "name": "b_fee",
                         "docs": [
                             "B fee"
+                        ],
+                        "type": "u64"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "ClaimProtocolFee2",
+            "docs": [
+                "Claim protocol fee 2"
+            ],
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "pool",
+                        "docs": [
+                            "Pool address"
+                        ],
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "receiver_token_account",
+                        "docs": [
+                            "Receiver token account"
+                        ],
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "token_mint",
+                        "docs": [
+                            "Token mint"
+                        ],
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "amount",
+                        "docs": [
+                            "Amount of protocol fee being withdrawn"
                         ],
                         "type": "u64"
                     }
@@ -5730,7 +5884,7 @@
                         "type": {
                             "array": [
                                 "u64",
-                                21
+                                20
                             ]
                         }
                     },
@@ -5967,6 +6121,13 @@
                                 "name": "PartnerInfo"
                             }
                         }
+                    },
+                    {
+                        "name": "lp_mint_supply",
+                        "docs": [
+                            "LP mint supply tracked by the pool"
+                        ],
+                        "type": "u64"
                     },
                     {
                         "name": "padding",
@@ -6425,7 +6586,33 @@
                         "type": {
                             "array": [
                                 "pubkey",
-                                30
+                                29
+                            ]
+                        }
+                    },
+                    {
+                        "name": "version",
+                        "docs": [
+                            "Vault version. 0 = legacy (LP supply from lp_mint.supply), 1 = LP supply tracked in `total_lp_supply`"
+                        ],
+                        "type": "u8"
+                    },
+                    {
+                        "name": "total_lp_supply",
+                        "docs": [
+                            "Total LP supply tracked by the vault (only valid when version = 1)"
+                        ],
+                        "type": "u64"
+                    },
+                    {
+                        "name": "_padding0",
+                        "docs": [
+                            "Padding, keeps the layout compatible with the legacy 30th strategy slot"
+                        ],
+                        "type": {
+                            "array": [
+                                "u8",
+                                23
                             ]
                         }
                     },

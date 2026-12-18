@@ -1,76 +1,73 @@
-import { Keypair, Connection, sendAndConfirmTransaction } from '@solana/web3.js'
+import { generateKeyPairSigner, type KeyPairSigner } from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { buildTestCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
+import { createNativeMint } from './utils/token'
 import {
     DammV2BaseFeeMode,
     DammV2DynamicFeeMode,
     DynamicBondingCurveClient,
     MigratedCollectFeeMode,
+    NATIVE_MINT,
     deriveDbcPoolAddress,
 } from '../src'
-import { NATIVE_MINT } from '@solana/spl-token'
-
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 
 describe('createPool tests', { timeout: 60000 }, () => {
-    let partner: Keypair
-    let poolCreator: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
+    let poolCreator: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
 
     beforeEach(async () => {
-        partner = Keypair.generate()
-        poolCreator = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await generateKeyPairSigner()
+        poolCreator = await generateKeyPairSigner()
 
         for (const account of [partner, poolCreator]) {
-            await fundSol(connection, account.publicKey)
+            fundSol(svm, account.address)
         }
 
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
     })
 
     test('createPool', async () => {
         const curveConfig = buildTestCurveConfig()
-        const config = Keypair.generate()
+        const config = await generateKeyPairSigner()
 
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-        })
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+            })
 
-        createConfigTx.feePayer = partner.publicKey
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        const baseMint = await generateKeyPairSigner()
 
-        const baseMint = Keypair.generate()
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: poolCreator,
+                poolCreator,
+            })
 
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-        createPoolTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
-
-        const pool = deriveDbcPoolAddress(
+        const pool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()
@@ -85,47 +82,39 @@ describe('createPool tests', { timeout: 60000 }, () => {
                 baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
             },
         })
-        const config = Keypair.generate()
+        const config = await generateKeyPairSigner()
 
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-        })
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+            })
 
-        createConfigTx.feePayer = partner.publicKey
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        const baseMint = await generateKeyPairSigner()
 
-        const baseMint = Keypair.generate()
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: poolCreator,
+                poolCreator,
+            })
 
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-        createPoolTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
-
-        const pool = deriveDbcPoolAddress(
+        const pool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()
@@ -141,47 +130,39 @@ describe('createPool tests', { timeout: 60000 }, () => {
                 baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
             },
         })
-        const config = Keypair.generate()
+        const config = await generateKeyPairSigner()
 
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-        })
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+            })
 
-        createConfigTx.feePayer = partner.publicKey
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        const baseMint = await generateKeyPairSigner()
 
-        const baseMint = Keypair.generate()
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: poolCreator,
+                poolCreator,
+            })
 
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-        createPoolTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
-
-        const pool = deriveDbcPoolAddress(
+        const pool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
         const poolState = await dbcClient.state.getPool(pool)
         expect(poolState).not.toBeNull()

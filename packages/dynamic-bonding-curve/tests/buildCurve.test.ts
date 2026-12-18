@@ -1,5 +1,4 @@
 import { expect, test, describe } from 'vitest'
-import BN from 'bn.js'
 import {
     BaseFeeMode,
     buildCurve,
@@ -52,11 +51,9 @@ describe('buildCurve', () => {
         })
 
         expectProgramValidCurve(config)
-        expect(
-            config.migrationQuoteThreshold.eq(
-                new BN(1_000_000_000).mul(new BN(10 ** 5))
-            )
-        ).toBe(true)
+        expect(config.migrationQuoteThreshold).toBe(
+            1_000_000_000n * BigInt(10 ** 5)
+        )
     })
 })
 
@@ -198,9 +195,8 @@ describe('buildCurve migration fee options', () => {
                     .schedulerExpirationDuration
             ).toBe(86400)
             expect(
-                config.migratedPoolMarketCapFeeSchedulerParams.reductionFactor.gt(
-                    new BN(0)
-                )
+                config.migratedPoolMarketCapFeeSchedulerParams.reductionFactor >
+                    0n
             ).toBe(true)
             expectProgramValidCurve(config)
         }

@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { FEE_DENOMINATOR, U64_MAX } from '../constants'
 import { Rounding } from '../types'
 import { mulDiv } from './utilsMath'
@@ -10,13 +9,13 @@ import { ProgramError } from './errors'
  * the program's PoolFeesConfig::get_excluded_fee_amount.
  */
 export function getExcludedFeeAmount(
-    tradeFeeNumerator: BN,
-    includedFeeAmount: BN
-): [BN, BN] {
+    tradeFeeNumerator: bigint,
+    includedFeeAmount: bigint
+): [bigint, bigint] {
     const tradingFee = mulDiv(
         includedFeeAmount,
         tradeFeeNumerator,
-        new BN(FEE_DENOMINATOR),
+        BigInt(FEE_DENOMINATOR),
         Rounding.Up
     )
     return [SafeMath.sub(includedFeeAmount, tradingFee), tradingFee]
@@ -27,16 +26,16 @@ export function getExcludedFeeAmount(
  * the program's PoolFeesConfig::get_included_fee_amount.
  */
 export function getIncludedFeeAmount(
-    tradeFeeNumerator: BN,
-    excludedFeeAmount: BN
-): [BN, BN] {
+    tradeFeeNumerator: bigint,
+    excludedFeeAmount: bigint
+): [bigint, bigint] {
     const includedFeeAmount = mulDiv(
         excludedFeeAmount,
-        new BN(FEE_DENOMINATOR),
-        SafeMath.sub(new BN(FEE_DENOMINATOR), tradeFeeNumerator),
+        BigInt(FEE_DENOMINATOR),
+        SafeMath.sub(BigInt(FEE_DENOMINATOR), tradeFeeNumerator),
         Rounding.Up
     )
-    if (includedFeeAmount.gt(U64_MAX)) {
+    if (includedFeeAmount > U64_MAX) {
         throw new Error(ProgramError.TypeCastFailed)
     }
     return [

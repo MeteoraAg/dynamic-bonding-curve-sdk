@@ -1,12 +1,6 @@
-import {
-    calculateFee,
-    getEpochFee,
-    getTransferFeeConfig,
-    MAX_FEE_BASIS_POINTS,
-    type Mint,
-} from '@solana/spl-token'
-import BN from 'bn.js'
-import { U64_MAX } from '../constants'
+import { unwrapOption, type Account } from '@solana/kit'
+import type { Mint } from '@solana-program/token-2022'
+import { MAX_BASIS_POINT, U64_MAX } from '../constants'
 import {
     type QuotePoolConfig,
     type QuoteTransferFees,
@@ -16,38 +10,22 @@ import { ProgramError } from './errors'
 
 export type EpochTransferFee = {
     transferFeeBasisPoints: number
-    maximumFee: BN
+    maximumFee: bigint
 }
 
 export type TransferFeeAmount = {
-    amount: BN
-    transferFee: BN
-}
-
-const ZERO = new BN(0)
-
-function toSplTransferFee(transferFee: EpochTransferFee) {
-    return {
-        epoch: BigInt(0),
-        maximumFee: BigInt(transferFee.maximumFee.toString()),
-        transferFeeBasisPoints: transferFee.transferFeeBasisPoints,
-    }
+    amount: bigint
+    transferFee: bigint
 }
 
 /** Token-2022 charges min(amount * bps / 10_000, maximumFee), so either being zero means no fee. */
 export function isZeroTransferFee(
-    transferFee: {
-        transferFeeBasisPoints: number
-        maximumFee: BN | bigint
-    } | null
+    transferFee: EpochTransferFee | null
 ): boolean {
     if (!transferFee || transferFee.transferFeeBasisPoints === 0) {
         return true
     }
-    const maximumFee = transferFee.maximumFee
-    return typeof maximumFee === 'bigint'
-        ? maximumFee === BigInt(0)
-        : maximumFee.isZero()
+    return transferFee.maximumFee === 0n
 }
 
 /** A DBC base mint's fee has no cap, so the config only stores the basis points. */
@@ -76,25 +54,37 @@ function getConfigBaseTransferFee(
     }
 }
 
+export function getTransferFeeConfig(mint: Account<Mint>) {
+    return unwrapOption(mint.data.extensions)?.find(
+        (extension) => extension.__kind === 'TransferFeeConfig'
+    )
+}
+
 /** The mint's transfer fee in currentEpoch, or null when the mint has no TransferFeeConfig. */
 export function getEpochTransferFee(
-    mint: Mint,
-    currentEpoch: number
+    mint: Account<Mint>,
+    currentEpoch: bigint
 ): EpochTransferFee | null {
     const transferFeeConfig = getTransferFeeConfig(mint)
     if (!transferFeeConfig) {
         return null
     }
-    const epochFee = getEpochFee(transferFeeConfig, BigInt(currentEpoch))
+    const epochFee =
+        currentEpoch >= transferFeeConfig.newerTransferFee.epoch
+            ? transferFeeConfig.newerTransferFee
+            : transferFeeConfig.olderTransferFee
     return {
         transferFeeBasisPoints: epochFee.transferFeeBasisPoints,
-        maximumFee: new BN(epochFee.maximumFee.toString()),
+        maximumFee: epochFee.maximumFee,
     }
 }
 
-// spl-token reads a mint's extensions from tlvData, which a mint address lacks
-function assertMintAccount(mint: Mint, name: 'baseMint' | 'quoteMint'): void {
-    if (!Buffer.isBuffer(mint.tlvData)) {
+// a mint address has no extensions to read the fee from
+function assertMintAccount(
+    mint: Account<Mint>,
+    name: 'baseMint' | 'quoteMint'
+): void {
+    if (typeof mint === 'string') {
         throw new Error(
             `${name} must be the decoded Mint account, not its address, use getSwapQuoteTransferFees`
         )
@@ -138,7 +128,7 @@ export function resolveSwapTransferFees(
         assertMintAccount(transferFees.quoteMint, 'quoteMint')
         if (
             config.quoteMint &&
-            !transferFees.quoteMint.address.equals(config.quoteMint)
+            transferFees.quoteMint.address !== config.quoteMint
         ) {
             throw new Error('quoteMint does not match config.quoteMint')
         }
@@ -163,24 +153,26 @@ export function resolveSwapTransferFees(
 /** The amount received after the transfer fee and the fee; spl-token-2022's calculate_fee. */
 export function calculateTransferFeeExcludedAmount(
     transferFee: EpochTransferFee | null,
-    includedAmount: BN
+    includedAmount: bigint
 ): TransferFeeAmount {
     if (
         !transferFee ||
         isZeroTransferFee(transferFee) ||
-        includedAmount.isZero()
+        includedAmount === 0n
     ) {
-        return { amount: includedAmount, transferFee: ZERO }
+        return { amount: includedAmount, transferFee: 0n }
     }
 
-    const fee = new BN(
-        calculateFee(
-            toSplTransferFee(transferFee),
-            BigInt(includedAmount.toString())
-        ).toString()
-    )
+    const oneInBasisPoints = BigInt(MAX_BASIS_POINT)
+    const rawFee =
+        (includedAmount * BigInt(transferFee.transferFeeBasisPoints) +
+            oneInBasisPoints -
+            1n) /
+        oneInBasisPoints
+    const fee =
+        rawFee > transferFee.maximumFee ? transferFee.maximumFee : rawFee
     return {
-        amount: includedAmount.sub(fee),
+        amount: includedAmount - fee,
         transferFee: fee,
     }
 }
@@ -188,26 +180,22 @@ export function calculateTransferFeeExcludedAmount(
 // spl-token-2022's calculate_pre_fee_amount
 function calculatePreFeeAmount(
     transferFee: EpochTransferFee,
-    excludedAmount: BN
-): BN {
-    if (excludedAmount.isZero() || isZeroTransferFee(transferFee)) {
+    excludedAmount: bigint
+): bigint {
+    if (excludedAmount === 0n || isZeroTransferFee(transferFee)) {
         return excludedAmount
     }
-    if (transferFee.transferFeeBasisPoints === MAX_FEE_BASIS_POINTS) {
-        return excludedAmount.add(transferFee.maximumFee)
+    if (transferFee.transferFeeBasisPoints === MAX_BASIS_POINT) {
+        return excludedAmount + transferFee.maximumFee
     }
 
-    const oneInBasisPoints = new BN(MAX_FEE_BASIS_POINTS)
-    const denominator = oneInBasisPoints.subn(
-        transferFee.transferFeeBasisPoints
-    )
-    const rawPreFeeAmount = excludedAmount
-        .mul(oneInBasisPoints)
-        .add(denominator)
-        .subn(1)
-        .div(denominator)
-    if (rawPreFeeAmount.sub(excludedAmount).gte(transferFee.maximumFee)) {
-        return excludedAmount.add(transferFee.maximumFee)
+    const oneInBasisPoints = BigInt(MAX_BASIS_POINT)
+    const denominator =
+        oneInBasisPoints - BigInt(transferFee.transferFeeBasisPoints)
+    const rawPreFeeAmount =
+        (excludedAmount * oneInBasisPoints + denominator - 1n) / denominator
+    if (rawPreFeeAmount - excludedAmount >= transferFee.maximumFee) {
+        return excludedAmount + transferFee.maximumFee
     }
     return rawPreFeeAmount
 }
@@ -218,29 +206,29 @@ function calculatePreFeeAmount(
  */
 export function calculateTransferFeeIncludedAmount(
     transferFee: EpochTransferFee | null,
-    excludedAmount: BN
+    excludedAmount: bigint
 ): TransferFeeAmount {
-    if (excludedAmount.isZero()) {
-        return { amount: ZERO, transferFee: ZERO }
+    if (excludedAmount === 0n) {
+        return { amount: 0n, transferFee: 0n }
     }
     if (!transferFee || isZeroTransferFee(transferFee)) {
-        return { amount: excludedAmount, transferFee: ZERO }
+        return { amount: excludedAmount, transferFee: 0n }
     }
 
     const preFeeAmount = calculatePreFeeAmount(transferFee, excludedAmount)
-    if (preFeeAmount.gt(U64_MAX)) {
+    if (preFeeAmount > U64_MAX) {
         throw new Error(ProgramError.MathOverflow)
     }
     const fee = calculateTransferFeeExcludedAmount(
         transferFee,
         preFeeAmount
     ).transferFee
-    const includedAmount = excludedAmount.add(fee)
+    const includedAmount = excludedAmount + fee
     const verification = calculateTransferFeeExcludedAmount(
         transferFee,
         includedAmount
     ).transferFee
-    if (!fee.eq(verification)) {
+    if (fee !== verification) {
         throw new Error(ProgramError.FeeInverseIsIncorrect)
     }
 

@@ -57,8 +57,8 @@ describe('getLockedVestingParams', () => {
                 TokenDecimal.SIX
             )
 
-            expect(getTotalVestingAmount(result).toNumber()).toEqual(
-                params.totalLockedVestingAmount * 10 ** TokenDecimal.SIX
+            expect(getTotalVestingAmount(result)).toEqual(
+                BigInt(params.totalLockedVestingAmount * 10 ** TokenDecimal.SIX)
             )
         }
     )
@@ -66,7 +66,7 @@ describe('getLockedVestingParams', () => {
 
 test('locked vesting frequency floors the period length', () => {
     const result = getLockedVestingParams(100, 13, 0, 100, 0, TokenDecimal.SIX)
-    expect(result.frequency.toNumber()).toBe(7)
+    expect(result.frequency).toBe(7n)
 })
 
 test('liquidity vesting frequency truncates the period length', () => {

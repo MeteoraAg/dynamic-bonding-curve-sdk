@@ -1,4 +1,5 @@
-import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js'
+import { lamports, type Address } from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import {
     BaseFeeMode,
     buildCurve,
@@ -17,29 +18,17 @@ import {
 } from '../../src'
 import { curveBaseParams } from './curve'
 
-export const LOCALNET_RPC_URL = 'http://127.0.0.1:8899'
+const LAMPORTS_PER_SOL = 1_000_000_000n
 
-export async function fundSol(
-    connection: Connection,
-    pubkey: PublicKey,
-    solAmount: number = 10
-): Promise<void> {
-    const sig = await connection.requestAirdrop(
-        pubkey,
-        solAmount * LAMPORTS_PER_SOL
-    )
-    const latestBlockhash = await connection.getLatestBlockhash()
-    await connection.confirmTransaction(
-        {
-            signature: sig,
-            blockhash: latestBlockhash.blockhash,
-            lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
-        },
-        'confirmed'
-    )
+export function fundSol(
+    svm: LiteSVM,
+    address: Address,
+    solAmount: bigint = 10n
+): void {
+    svm.airdrop(address, lamports(solAmount * LAMPORTS_PER_SOL))
 }
 
-/** A three-segment curve with an exponential fee schedule, used by the validator-backed tests. */
+/** A three-segment curve with an exponential fee schedule, used by the tests that send transactions. */
 export function buildTestCurveConfig(options?: {
     migratedPoolFee?: MigratedPoolFeeConfig
     creatorTradingFeePercentage?: number

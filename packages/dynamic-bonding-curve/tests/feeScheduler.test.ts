@@ -11,10 +11,10 @@ describe('getFeeSchedulerParams', () => {
             144 * 60
         )
 
-        expect(result.cliffFeeNumerator.toNumber()).toEqual(500_000_000)
+        expect(result.cliffFeeNumerator).toEqual(500_000_000n)
         expect(result.firstFactor).toEqual(144)
-        expect(result.secondFactor.toNumber()).toEqual(60)
-        expect(result.thirdFactor.toNumber()).toEqual(2_777_777)
+        expect(result.secondFactor).toEqual(60n)
+        expect(result.thirdFactor).toEqual(2_777_777n)
     })
 
     test('exponential schedule picks the Q64 decay that lands on the ending fee', () => {
@@ -26,7 +26,7 @@ describe('getFeeSchedulerParams', () => {
             10 * 60 * 60
         )
 
-        expect(result.secondFactor.toNumber()).toEqual(360)
-        expect(result.thirdFactor.toNumber()).toEqual(383)
+        expect(result.secondFactor).toEqual(360n)
+        expect(result.thirdFactor).toEqual(383n)
     })
 })

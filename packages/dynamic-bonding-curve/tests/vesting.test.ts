@@ -11,8 +11,8 @@ describe('getLockedVestingParams', () => {
             0,
             TokenDecimal.SIX
         )
-        expect(params.frequency.toNumber()).toBe(100)
-        expect(params.numberOfPeriod.toNumber()).toBe(3)
+        expect(params.frequency).toBe(100n)
+        expect(params.numberOfPeriod).toBe(3n)
         expect(params.amountPerPeriod.toString()).toBe('300000000')
         expect(params.cliffUnlockAmount.toString()).toBe('100000000')
     })

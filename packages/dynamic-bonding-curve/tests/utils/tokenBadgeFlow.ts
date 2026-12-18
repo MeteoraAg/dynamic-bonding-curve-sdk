@@ -1,40 +1,57 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-    SystemProgram,
-    Transaction,
-} from '@solana/web3.js'
+    AccountRole,
+    getAddressEncoder,
+    getBytesEncoder,
+    getNullableEncoder,
+    getProgramDerivedAddress,
+    getStructEncoder,
+    getU128Encoder,
+    getU16Encoder,
+    getU32Encoder,
+    getU64Decoder,
+    getU64Encoder,
+    getU8Encoder,
+    generateKeyPairSigner,
+    type Address,
+    type Instruction,
+    type KeyPairSigner,
+} from '@solana/kit'
 import {
-    createAssociatedTokenAccountIdempotentInstruction,
-    createInitializeMint2Instruction,
-    createInitializePermanentDelegateInstruction,
-    createInitializeTransferFeeConfigInstruction,
-    createMintToInstruction,
-    ExtensionType,
-    getAccount,
-    getAssociatedTokenAddressSync,
-    getMintLen,
-    TOKEN_2022_PROGRAM_ID,
-    TokenAccountNotFoundError,
-} from '@solana/spl-token'
-import BN from 'bn.js'
+    getCreateAccountInstruction,
+    SYSTEM_PROGRAM_ADDRESS,
+} from '@solana-program/system'
+import {
+    extension,
+    getCreateAssociatedTokenIdempotentInstruction,
+    getInitializeMint2Instruction,
+    getInitializePermanentDelegateInstruction,
+    getInitializeTransferFeeConfigInstruction,
+    getMintSize,
+    getMintToInstruction,
+    TOKEN_2022_PROGRAM_ADDRESS,
+} from '@solana-program/token-2022'
+import type { LiteSVM } from 'litesvm'
 import {
     ActivationType,
     CollectFeeMode,
     DAMM_V2_PROGRAM_ID,
     DammV2BaseFeeMode,
+    deriveDbcEventAuthority,
     deriveDbcPoolAuthority,
     deriveTokenBadgeAddress,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     MAX_SQRT_PRICE,
     MIN_SQRT_PRICE,
+    U64_MAX,
 } from '../../src'
+import { deriveDammV2EventAuthority } from '../../src/helpers'
 import {
-    createDammV2Program,
-    createDbcProgram,
-} from '../../src/helpers/createProgram'
+    findOperatorPda,
+    getCreateOperatorAccountInstruction,
+    getCreateTokenBadgeInstruction,
+} from '../../src/generated/dynamic-bonding-curve'
+import { sendTransaction } from './svm'
+import { associatedTokenAddress, getTokenAmount } from './token'
 
 // dynamic-bonding-curve/src/state/operator.rs
 enum DbcOperatorPermission {
@@ -54,217 +71,295 @@ enum DammV2ConfigPermission {
     CreatePoolWithoutMintValidation,
 }
 
-function deriveOperatorAddress(
-    whitelistedAddress: PublicKey,
-    programId: PublicKey
-): PublicKey {
-    return PublicKey.findProgramAddressSync(
-        [Buffer.from('operator'), whitelistedAddress.toBuffer()],
-        programId
-    )[0]
-}
+const DAMM_V2_CREATE_OPERATOR_ACCOUNT_DISCRIMINATOR = new Uint8Array([
+    221, 64, 246, 149, 240, 153, 229, 163,
+])
+const DAMM_V2_CREATE_CONFIG_DISCRIMINATOR = new Uint8Array([
+    201, 207, 243, 114, 75, 111, 47, 189,
+])
 
-function deriveDammV2ConfigAddress(index: BN): PublicKey {
-    return PublicKey.findProgramAddressSync(
-        [Buffer.from('config'), index.toArrayLike(Buffer, 'le', 8)],
-        DAMM_V2_PROGRAM_ID
-    )[0]
-}
+const dammV2CreateOperatorAccountEncoder = getStructEncoder([
+    ['discriminator', getBytesEncoder()],
+    ['permission', getU128Encoder()],
+])
+
+// BaseFeeParameters.data is 27 raw bytes holding a BorshFeeTimeScheduler.
+const dammV2CreateConfigEncoder = getStructEncoder([
+    ['discriminator', getBytesEncoder()],
+    ['index', getU64Encoder()],
+    [
+        'poolFees',
+        getStructEncoder([
+            [
+                'baseFee',
+                getStructEncoder([
+                    ['cliffFeeNumerator', getU64Encoder()],
+                    ['numberOfPeriod', getU16Encoder()],
+                    ['periodFrequency', getU64Encoder()],
+                    ['reductionFactor', getU64Encoder()],
+                    ['baseFeeMode', getU8Encoder()],
+                ]),
+            ],
+            ['compoundingFeeBps', getU16Encoder()],
+            ['padding', getU8Encoder()],
+            [
+                'dynamicFee',
+                getNullableEncoder(
+                    getStructEncoder([
+                        ['binStep', getU16Encoder()],
+                        ['binStepU128', getU128Encoder()],
+                        ['filterPeriod', getU16Encoder()],
+                        ['decayPeriod', getU16Encoder()],
+                        ['reductionFactor', getU16Encoder()],
+                        ['maxVolatilityAccumulator', getU32Encoder()],
+                        ['variableFeeControl', getU32Encoder()],
+                    ])
+                ),
+            ],
+        ]),
+    ],
+    ['sqrtMinPrice', getU128Encoder()],
+    ['sqrtMaxPrice', getU128Encoder()],
+    ['vaultConfigKey', getAddressEncoder()],
+    ['poolCreatorAuthority', getAddressEncoder()],
+    ['activationType', getU8Encoder()],
+    ['collectFeeMode', getU8Encoder()],
+    ['permission', getU128Encoder()],
+])
 
 export async function createStockQuoteMint(
-    connection: Connection,
-    payer: Keypair
-): Promise<PublicKey> {
-    const mintKeypair = Keypair.generate()
-    const mintLen = getMintLen([ExtensionType.PermanentDelegate])
-    const lamports = await connection.getMinimumBalanceForRentExemption(mintLen)
+    svm: LiteSVM,
+    payer: KeyPairSigner
+): Promise<Address> {
+    const mint = await generateKeyPairSigner()
+    const space = getMintSize([
+        extension('PermanentDelegate', { delegate: payer.address }),
+    ])
 
-    const tx = new Transaction().add(
-        SystemProgram.createAccount({
-            fromPubkey: payer.publicKey,
-            newAccountPubkey: mintKeypair.publicKey,
-            space: mintLen,
-            lamports,
-            programId: TOKEN_2022_PROGRAM_ID,
-        }),
-        createInitializePermanentDelegateInstruction(
-            mintKeypair.publicKey,
-            payer.publicKey,
-            TOKEN_2022_PROGRAM_ID
-        ),
-        createInitializeMint2Instruction(
-            mintKeypair.publicKey,
-            6,
-            payer.publicKey,
-            null,
-            TOKEN_2022_PROGRAM_ID
-        )
+    await sendTransaction(
+        svm,
+        [
+            getCreateAccountInstruction({
+                payer,
+                newAccount: mint,
+                lamports: svm.minimumBalanceForRentExemption(BigInt(space)),
+                space,
+                programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+            }),
+            getInitializePermanentDelegateInstruction({
+                mint: mint.address,
+                delegate: payer.address,
+            }),
+            getInitializeMint2Instruction({
+                mint: mint.address,
+                decimals: 6,
+                mintAuthority: payer.address,
+                freezeAuthority: null,
+            }),
+        ],
+        payer
     )
-    tx.feePayer = payer.publicKey
-    await sendAndConfirmTransaction(connection, tx, [payer, mintKeypair])
 
-    return mintKeypair.publicKey
+    return mint.address
 }
 
 export async function createTransferFeeQuoteMint(
-    connection: Connection,
-    payer: Keypair,
+    svm: LiteSVM,
+    payer: KeyPairSigner,
     transferFeeBasisPoints: number,
-    transferFeeConfigAuthority: PublicKey | null = payer.publicKey,
-    maximumFee: bigint = BigInt('18446744073709551615')
-): Promise<PublicKey> {
-    const mintKeypair = Keypair.generate()
-    const mintLen = getMintLen([ExtensionType.TransferFeeConfig])
-    const lamports = await connection.getMinimumBalanceForRentExemption(mintLen)
-
-    const tx = new Transaction().add(
-        SystemProgram.createAccount({
-            fromPubkey: payer.publicKey,
-            newAccountPubkey: mintKeypair.publicKey,
-            space: mintLen,
-            lamports,
-            programId: TOKEN_2022_PROGRAM_ID,
+    transferFeeConfigAuthority: Address | null = payer.address,
+    maximumFee: bigint = U64_MAX
+): Promise<Address> {
+    const mint = await generateKeyPairSigner()
+    const fee = {
+        epoch: 0n,
+        maximumFee,
+        transferFeeBasisPoints,
+    }
+    // The authority's value does not change the mint size
+    const space = getMintSize([
+        extension('TransferFeeConfig', {
+            transferFeeConfigAuthority: payer.address,
+            withdrawWithheldAuthority: payer.address,
+            withheldAmount: 0n,
+            olderTransferFee: fee,
+            newerTransferFee: fee,
         }),
-        createInitializeTransferFeeConfigInstruction(
-            mintKeypair.publicKey,
-            transferFeeConfigAuthority,
-            payer.publicKey,
-            transferFeeBasisPoints,
-            maximumFee,
-            TOKEN_2022_PROGRAM_ID
-        ),
-        createInitializeMint2Instruction(
-            mintKeypair.publicKey,
-            9,
-            payer.publicKey,
-            null,
-            TOKEN_2022_PROGRAM_ID
-        )
-    )
-    tx.feePayer = payer.publicKey
-    await sendAndConfirmTransaction(connection, tx, [payer, mintKeypair])
+    ])
 
-    return mintKeypair.publicKey
+    await sendTransaction(
+        svm,
+        [
+            getCreateAccountInstruction({
+                payer,
+                newAccount: mint,
+                lamports: svm.minimumBalanceForRentExemption(BigInt(space)),
+                space,
+                programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+            }),
+            getInitializeTransferFeeConfigInstruction({
+                mint: mint.address,
+                transferFeeConfigAuthority,
+                withdrawWithheldAuthority: payer.address,
+                transferFeeBasisPoints,
+                maximumFee,
+            }),
+            getInitializeMint2Instruction({
+                mint: mint.address,
+                decimals: 9,
+                mintAuthority: payer.address,
+                freezeAuthority: null,
+            }),
+        ],
+        payer
+    )
+
+    return mint.address
 }
 
 export async function mintToken2022(
-    connection: Connection,
-    payer: Keypair,
-    mint: PublicKey,
-    destinationOwner: PublicKey,
+    svm: LiteSVM,
+    payer: KeyPairSigner,
+    mint: Address,
+    destinationOwner: Address,
     amount: bigint
 ): Promise<void> {
-    const ata = getAssociatedTokenAddressSync(
+    const ata = await associatedTokenAddress(
         mint,
         destinationOwner,
-        true,
-        TOKEN_2022_PROGRAM_ID
+        TOKEN_2022_PROGRAM_ADDRESS
     )
-    const tx = new Transaction().add(
-        createAssociatedTokenAccountIdempotentInstruction(
-            payer.publicKey,
-            ata,
-            destinationOwner,
-            mint,
-            TOKEN_2022_PROGRAM_ID
-        ),
-        createMintToInstruction(
-            mint,
-            ata,
-            payer.publicKey,
-            amount,
-            [],
-            TOKEN_2022_PROGRAM_ID
-        )
+
+    await sendTransaction(
+        svm,
+        [
+            getCreateAssociatedTokenIdempotentInstruction({
+                payer,
+                ata,
+                owner: destinationOwner,
+                mint,
+                tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+            }),
+            getMintToInstruction(
+                { mint, token: ata, mintAuthority: payer, amount },
+                { programAddress: TOKEN_2022_PROGRAM_ADDRESS }
+            ),
+        ],
+        payer
     )
-    tx.feePayer = payer.publicKey
-    await sendAndConfirmTransaction(connection, tx, [payer])
 }
 
 export async function createDbcTokenBadge(
-    connection: Connection,
-    admin: Keypair,
-    operator: Keypair,
-    tokenMint: PublicKey
-): Promise<PublicKey> {
-    const program = createDbcProgram(connection)
-    const operatorPda = deriveOperatorAddress(
-        operator.publicKey,
-        DYNAMIC_BONDING_CURVE_PROGRAM_ID
+    svm: LiteSVM,
+    admin: KeyPairSigner,
+    operator: KeyPairSigner,
+    tokenMint: Address
+): Promise<Address> {
+    const [[operatorPda], eventAuthority, tokenBadge] = await Promise.all([
+        findOperatorPda({ whitelistedAddress: operator.address }),
+        deriveDbcEventAuthority(),
+        deriveTokenBadgeAddress(tokenMint),
+    ])
+
+    await sendTransaction(
+        svm,
+        [
+            getCreateOperatorAccountInstruction({
+                operator: operatorPda,
+                whitelistedAddress: operator.address,
+                signer: admin,
+                payer: admin,
+                eventAuthority,
+                program: DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+                permission:
+                    1n << BigInt(DbcOperatorPermission.CreateTokenBadge),
+            }),
+        ],
+        admin
+    )
+    await sendTransaction(
+        svm,
+        [
+            getCreateTokenBadgeInstruction({
+                tokenBadge,
+                tokenMint,
+                operator: operatorPda,
+                signer: operator,
+                payer: operator,
+                eventAuthority,
+                program: DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+            }),
+        ],
+        operator
     )
 
-    const createOperatorTx = await program.methods
-        .createOperatorAccount(
-            new BN(1).shln(DbcOperatorPermission.CreateTokenBadge)
-        )
-        .accountsPartial({
-            operator: operatorPda,
-            whitelistedAddress: operator.publicKey,
-            signer: admin.publicKey,
-            payer: admin.publicKey,
-        })
-        .transaction()
-    createOperatorTx.feePayer = admin.publicKey
-    await sendAndConfirmTransaction(connection, createOperatorTx, [admin])
-
-    const tokenBadge = deriveTokenBadgeAddress(tokenMint)
-    const createBadgeTx = await program.methods
-        .createTokenBadge()
-        .accountsPartial({
-            tokenBadge,
-            tokenMint,
-            operator: operatorPda,
-            signer: operator.publicKey,
-            payer: operator.publicKey,
-        })
-        .transaction()
-    createBadgeTx.feePayer = operator.publicKey
-    await sendAndConfirmTransaction(connection, createBadgeTx, [operator])
     return tokenBadge
 }
 
 export async function createDammV2MigrationConfig(
-    connection: Connection,
-    admin: Keypair
-): Promise<PublicKey> {
-    const program = createDammV2Program(connection)
-    const operatorPda = deriveOperatorAddress(
-        admin.publicKey,
-        DAMM_V2_PROGRAM_ID
+    svm: LiteSVM,
+    admin: KeyPairSigner
+): Promise<Address> {
+    const [[operatorPda], eventAuthority, poolCreatorAuthority] =
+        await Promise.all([
+            findOperatorPda(
+                { whitelistedAddress: admin.address },
+                { programAddress: DAMM_V2_PROGRAM_ID }
+            ),
+            deriveDammV2EventAuthority(),
+            deriveDbcPoolAuthority(),
+        ])
+    const index = getU64Decoder().decode(
+        getAddressEncoder().encode((await generateKeyPairSigner()).address)
     )
-
-    const createOperatorTx = await program.methods
-        .createOperatorAccount(
-            new BN(1).shln(DammV2OperatorPermission.CreateConfigKey)
-        )
-        .accountsPartial({
-            operator: operatorPda,
-            whitelistedAddress: admin.publicKey,
-            signer: admin.publicKey,
-            payer: admin.publicKey,
-        })
-        .transaction()
-    createOperatorTx.feePayer = admin.publicKey
-    await sendAndConfirmTransaction(connection, createOperatorTx, [admin])
-
-    const index = new BN(
-        Keypair.generate().publicKey.toBuffer().subarray(0, 8),
-        'le'
-    )
-    const config = deriveDammV2ConfigAddress(index)
-    const baseFeeData = program.coder.types.encode('borshFeeTimeScheduler', {
-        cliffFeeNumerator: new BN(2_500_000),
-        numberOfPeriod: 0,
-        periodFrequency: new BN(0),
-        reductionFactor: new BN(0),
-        baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
+    const [config] = await getProgramDerivedAddress({
+        programAddress: DAMM_V2_PROGRAM_ID,
+        seeds: ['config', getU64Encoder().encode(index)],
     })
-
-    const createConfigTx = await program.methods
-        .createConfig(index, {
+    const signerPayerAccounts = [
+        {
+            address: admin.address,
+            role: AccountRole.READONLY_SIGNER,
+            signer: admin,
+        },
+        {
+            address: admin.address,
+            role: AccountRole.WRITABLE_SIGNER,
+            signer: admin,
+        },
+        { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+        { address: eventAuthority, role: AccountRole.READONLY },
+        { address: DAMM_V2_PROGRAM_ID, role: AccountRole.READONLY },
+    ] as const
+    const createOperatorAccount: Instruction = {
+        programAddress: DAMM_V2_PROGRAM_ID,
+        accounts: [
+            { address: operatorPda, role: AccountRole.WRITABLE },
+            { address: admin.address, role: AccountRole.READONLY },
+            ...signerPayerAccounts,
+        ],
+        data: dammV2CreateOperatorAccountEncoder.encode({
+            discriminator: DAMM_V2_CREATE_OPERATOR_ACCOUNT_DISCRIMINATOR,
+            permission: 1n << BigInt(DammV2OperatorPermission.CreateConfigKey),
+        }),
+    }
+    const createConfig: Instruction = {
+        programAddress: DAMM_V2_PROGRAM_ID,
+        accounts: [
+            { address: config, role: AccountRole.WRITABLE },
+            { address: operatorPda, role: AccountRole.READONLY },
+            ...signerPayerAccounts,
+        ],
+        data: dammV2CreateConfigEncoder.encode({
+            discriminator: DAMM_V2_CREATE_CONFIG_DISCRIMINATOR,
+            index,
             poolFees: {
                 baseFee: {
-                    data: Array.from(baseFeeData),
+                    cliffFeeNumerator: 2_500_000n,
+                    numberOfPeriod: 0,
+                    periodFrequency: 0n,
+                    reductionFactor: 0n,
+                    baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
                 },
                 compoundingFeeBps: 0,
                 padding: 0,
@@ -272,50 +367,30 @@ export async function createDammV2MigrationConfig(
             },
             sqrtMinPrice: MIN_SQRT_PRICE,
             sqrtMaxPrice: MAX_SQRT_PRICE,
-            vaultConfigKey: PublicKey.default,
-            poolCreatorAuthority: deriveDbcPoolAuthority(),
+            vaultConfigKey: SYSTEM_PROGRAM_ADDRESS,
+            poolCreatorAuthority,
             activationType: ActivationType.Timestamp,
             collectFeeMode: CollectFeeMode.QuoteToken,
-            permission: new BN(1).shln(
-                DammV2ConfigPermission.CreatePoolWithoutMintValidation
-            ),
-        })
-        .accountsPartial({
-            config,
-            operator: operatorPda,
-            signer: admin.publicKey,
-            payer: admin.publicKey,
-        })
-        .transaction()
-    createConfigTx.feePayer = admin.publicKey
-    await sendAndConfirmTransaction(connection, createConfigTx, [admin])
+            permission:
+                1n <<
+                BigInt(DammV2ConfigPermission.CreatePoolWithoutMintValidation),
+        }),
+    }
+
+    await sendTransaction(svm, [createOperatorAccount], admin)
+    await sendTransaction(svm, [createConfig], admin)
+
     return config
 }
 
 /** The owner's Token-2022 ATA balance, 0 while the account does not exist. */
 export async function getToken2022Balance(
-    connection: Connection,
-    mint: PublicKey,
-    owner: PublicKey
+    svm: LiteSVM,
+    mint: Address,
+    owner: Address
 ): Promise<bigint> {
-    const ata = getAssociatedTokenAddressSync(
-        mint,
-        owner,
-        true,
-        TOKEN_2022_PROGRAM_ID
+    return getTokenAmount(
+        svm,
+        await associatedTokenAddress(mint, owner, TOKEN_2022_PROGRAM_ADDRESS)
     )
-    try {
-        const account = await getAccount(
-            connection,
-            ata,
-            'confirmed',
-            TOKEN_2022_PROGRAM_ID
-        )
-        return account.amount
-    } catch (error) {
-        if (error instanceof TokenAccountNotFoundError) {
-            return BigInt(0)
-        }
-        throw error
-    }
 }

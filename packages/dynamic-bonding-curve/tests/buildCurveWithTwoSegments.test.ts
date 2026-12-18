@@ -50,9 +50,9 @@ describe('buildCurveWithTwoSegments tests', () => {
             percentageSupplyOnMigration: 20.5,
         })
         expect(
-            fraction.migrationQuoteThreshold.eq(whole.migrationQuoteThreshold)
+            fraction.migrationQuoteThreshold === whole.migrationQuoteThreshold
         ).toBe(false)
-        expect(fraction.curve[0].liquidity.eq(whole.curve[0].liquidity)).toBe(
+        expect(fraction.curve[0].liquidity === whole.curve[0].liquidity).toBe(
             false
         )
     })

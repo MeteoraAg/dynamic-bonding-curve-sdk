@@ -19,11 +19,11 @@ yarn add @meteora-ag/dynamic-bonding-curve-sdk
 ## Initialization
 
 ```typescript
-import { Connection } from '@solana/web3.js'
+import { createSolanaRpc } from '@solana/kit'
 import { DynamicBondingCurveClient } from '@meteora-ag/dynamic-bonding-curve-sdk'
 
-const connection = new Connection('https://api.mainnet-beta.solana.com')
-const client = new DynamicBondingCurveClient(connection, 'confirmed')
+const rpc = createSolanaRpc('https://api.mainnet-beta.solana.com')
+const client = new DynamicBondingCurveClient(rpc)
 ```
 
 ## Usage
@@ -66,16 +66,8 @@ The generic flow of how Dynamic Bonding Curve works is as follows:
 
 ## Test
 
-1. Run solana localnet validator
-
 ```bash
 cd packages/dynamic-bonding-curve
-pnpm start-validator
-```
-
-2. Run the tests
-
-```bash
 pnpm test
 ```
 

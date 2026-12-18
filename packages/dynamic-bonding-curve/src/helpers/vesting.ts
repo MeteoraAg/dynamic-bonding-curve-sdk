@@ -8,15 +8,14 @@ import {
     MAX_LOCK_DURATION_IN_SECONDS,
     U128_MAX,
 } from '../constants'
-import BN from 'bn.js'
 import { convertToLamports } from './utils'
 
 export const getTotalVestingAmount = (
     lockedVesting: LockedVestingParameters
-): BN => {
-    const totalVestingAmount = lockedVesting.cliffUnlockAmount.add(
-        lockedVesting.amountPerPeriod.mul(lockedVesting.numberOfPeriod)
-    )
+): bigint => {
+    const totalVestingAmount =
+        lockedVesting.cliffUnlockAmount +
+        lockedVesting.amountPerPeriod * lockedVesting.numberOfPeriod
     return totalVestingAmount
 }
 
@@ -34,11 +33,11 @@ export function getLockedVestingParams(
 ): LockedVestingParameters {
     if (totalLockedVestingAmount === 0) {
         return {
-            amountPerPeriod: new BN(0),
-            cliffDurationFromMigrationTime: new BN(0),
-            frequency: new BN(0),
-            numberOfPeriod: new BN(0),
-            cliffUnlockAmount: new BN(0),
+            amountPerPeriod: 0n,
+            cliffDurationFromMigrationTime: 0n,
+            frequency: 0n,
+            numberOfPeriod: 0n,
+            cliffUnlockAmount: 0n,
         }
     }
 
@@ -52,11 +51,11 @@ export function getLockedVestingParams(
         }
         return {
             amountPerPeriod: convertToLamports(1, tokenBaseDecimal),
-            cliffDurationFromMigrationTime: new BN(
+            cliffDurationFromMigrationTime: BigInt(
                 cliffDurationFromMigrationTime
             ),
-            frequency: new BN(1),
-            numberOfPeriod: new BN(1),
+            frequency: 1n,
+            numberOfPeriod: 1n,
             cliffUnlockAmount: convertToLamports(
                 totalLockedVestingAmount - 1,
                 tokenBaseDecimal
@@ -98,9 +97,9 @@ export function getLockedVestingParams(
             roundedAmountPerPeriod,
             tokenBaseDecimal
         ),
-        cliffDurationFromMigrationTime: new BN(cliffDurationFromMigrationTime),
-        frequency: new BN(periodFrequency),
-        numberOfPeriod: new BN(numberOfVestingPeriod),
+        cliffDurationFromMigrationTime: BigInt(cliffDurationFromMigrationTime),
+        frequency: BigInt(periodFrequency),
+        numberOfPeriod: BigInt(numberOfVestingPeriod),
         cliffUnlockAmount: convertToLamports(
             adjustedCliffUnlockAmount,
             tokenBaseDecimal
@@ -196,30 +195,28 @@ export const getLiquidityVestingInfoParams = (
 export function getDammV2VestingParameters(
     vestingInfo: LiquidityVestingInfoParameters
 ): {
-    totalVestedLiquidity: BN
-    liquidityPerPeriod: BN
+    totalVestedLiquidity: bigint
+    liquidityPerPeriod: bigint
     numberOfPeriods: number
     frequency: number
     cliffDuration: number
 } {
-    const totalVestedLiquidity = U128_MAX.mul(
-        new BN(vestingInfo.vestingPercentage)
-    ).div(new BN(100))
+    const totalVestedLiquidity =
+        (U128_MAX * BigInt(vestingInfo.vestingPercentage)) / 100n
 
     const totalBpsAfterCliff =
         vestingInfo.bpsPerPeriod * vestingInfo.numberOfPeriods
-    const totalVestingLiquidityAfterCliff = totalVestedLiquidity
-        .mul(new BN(totalBpsAfterCliff))
-        .div(new BN(MAX_BASIS_POINT))
+    const totalVestingLiquidityAfterCliff =
+        (totalVestedLiquidity * BigInt(totalBpsAfterCliff)) /
+        BigInt(MAX_BASIS_POINT)
 
     const liquidityPerPeriod =
         vestingInfo.numberOfPeriods > 0
-            ? totalVestingLiquidityAfterCliff.div(
-                  new BN(vestingInfo.numberOfPeriods)
-              )
-            : new BN(0)
+            ? totalVestingLiquidityAfterCliff /
+              BigInt(vestingInfo.numberOfPeriods)
+            : 0n
 
-    if (liquidityPerPeriod.isZero()) {
+    if (liquidityPerPeriod === 0n) {
         return {
             totalVestedLiquidity,
             liquidityPerPeriod,
@@ -258,36 +255,31 @@ export function getVestingLockedLiquidityBpsAtNSeconds(
         cliffDuration,
     } = getDammV2VestingParameters(vestingInfo)
 
-    const cliffUnlockLiquidity = totalVestedLiquidity.sub(
-        liquidityPerPeriod.mul(new BN(numberOfPeriods))
-    )
+    const cliffUnlockLiquidity =
+        totalVestedLiquidity - liquidityPerPeriod * BigInt(numberOfPeriods)
 
-    const cliffPoint = new BN(cliffDuration)
-    const currentPoint = new BN(nSeconds)
+    const cliffPoint = BigInt(cliffDuration)
+    const currentPoint = BigInt(Math.floor(nSeconds))
 
-    let unlockedLiquidity = new BN(0)
+    let unlockedLiquidity = 0n
 
-    if (currentPoint.gte(cliffPoint)) {
+    if (currentPoint >= cliffPoint) {
         unlockedLiquidity = cliffUnlockLiquidity
 
         if (frequency > 0 && numberOfPeriods > 0) {
-            const periodsElapsed = currentPoint
-                .sub(cliffPoint)
-                .div(new BN(frequency))
-                .toNumber()
-            unlockedLiquidity = unlockedLiquidity.add(
-                liquidityPerPeriod.mul(
-                    new BN(Math.min(periodsElapsed, numberOfPeriods))
-                )
+            const periodsElapsed = Number(
+                (currentPoint - cliffPoint) / BigInt(frequency)
             )
+            unlockedLiquidity +=
+                liquidityPerPeriod *
+                BigInt(Math.min(periodsElapsed, numberOfPeriods))
         }
     }
 
-    return totalVestedLiquidity
-        .sub(unlockedLiquidity)
-        .mul(new BN(MAX_BASIS_POINT))
-        .div(U128_MAX)
-        .toNumber()
+    return Number(
+        ((totalVestedLiquidity - unlockedLiquidity) * BigInt(MAX_BASIS_POINT)) /
+            U128_MAX
+    )
 }
 
 /** Calculate the total locked liquidity in BPS `elapsedSeconds` after migration. */

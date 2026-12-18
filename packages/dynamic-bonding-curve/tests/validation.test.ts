@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { Keypair, PublicKey } from '@solana/web3.js'
-import BN from 'bn.js'
+import { generateKeyPairSigner } from '@solana/kit'
 import {
     buildCurve,
     DammV2BaseFeeMode,
     DammV2DynamicFeeMode,
     MigratedCollectFeeMode,
     MigrationFeeOption,
+    DEFAULT_ADDRESS,
     MigrationOption,
     TokenAuthorityOption,
     TokenType,
@@ -23,6 +23,8 @@ const baseParams = curveBaseParams({
     },
 })
 
+const leftoverReceiver = (await generateKeyPairSigner()).address
+
 describe('validateConfigParameters', () => {
     const config = {
         ...buildCurve({
@@ -30,18 +32,17 @@ describe('validateConfigParameters', () => {
             percentageSupplyOnMigration: 20,
             migrationQuoteThreshold: 100,
         }),
-        leftoverReceiver: Keypair.generate().publicKey,
+        leftoverReceiver,
     }
 
-    test('a Token-2022 partner update authority only needs a non-default fee claimer when one is given', () => {
+    test('a Token-2022 partner update authority only needs a non-default fee claimer when one is given', async () => {
+        const feeClaimer = (await generateKeyPairSigner()).address
         expect(() => validateConfigParameters(config)).not.toThrow()
         expect(() =>
-            validateConfigParameters(config, {
-                feeClaimer: Keypair.generate().publicKey,
-            })
+            validateConfigParameters(config, { feeClaimer })
         ).not.toThrow()
         expect(() =>
-            validateConfigParameters(config, { feeClaimer: PublicKey.default })
+            validateConfigParameters(config, { feeClaimer: DEFAULT_ADDRESS })
         ).toThrow('Invalid fee claimer')
     })
 
@@ -49,7 +50,7 @@ describe('validateConfigParameters', () => {
         expect(() =>
             validateConfigParameters({
                 ...config,
-                leftoverReceiver: PublicKey.default,
+                leftoverReceiver: DEFAULT_ADDRESS,
             })
         ).toThrow('Invalid leftover address')
     })
@@ -149,7 +150,7 @@ describe('validateMigratedPoolFee', () => {
                     numberOfPeriod: 1,
                     sqrtPriceStepBps: 100,
                     schedulerExpirationDuration: 3600,
-                    reductionFactor: new BN(30_000_001),
+                    reductionFactor: 30_000_001n,
                 },
                 0,
                 DammV2BaseFeeMode.FeeMarketCapSchedulerLinear
@@ -171,7 +172,7 @@ describe('validateMigratedPoolFee', () => {
                     numberOfPeriod: 4,
                     sqrtPriceStepBps,
                     schedulerExpirationDuration: 3600,
-                    reductionFactor: new BN(9_000_000),
+                    reductionFactor: 9_000_000n,
                 },
                 0,
                 DammV2BaseFeeMode.FeeMarketCapSchedulerLinear

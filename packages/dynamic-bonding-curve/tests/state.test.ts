@@ -1,110 +1,110 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
+    generateKeyPairSigner,
+    type Address,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
-import { NATIVE_MINT } from '@solana/spl-token'
-import BN from 'bn.js'
 import {
     ConfigParameters,
     deriveDbcPoolAddress,
     DynamicBondingCurveClient,
+    NATIVE_MINT,
     TokenType,
 } from '../src'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { buildTestCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
+import { createNativeMint } from './utils/token'
 import { TRANSFER_HOOK_COUNTER_PROGRAM_ID } from './utils/transferHookCounter'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 const TOKEN_NAME = 'TEST'
 const TOKEN_SYMBOL = 'TEST'
 const TOKEN_URI =
     'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2'
 
 describe('state query endpoints', { timeout: 90000 }, () => {
-    let partner: Keypair
-    let poolCreator: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
+    let poolCreator: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
 
     beforeEach(async () => {
-        partner = Keypair.generate()
-        poolCreator = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await generateKeyPairSigner()
+        poolCreator = await generateKeyPairSigner()
 
         for (const account of [partner, poolCreator]) {
-            await fundSol(connection, account.publicKey)
+            fundSol(svm, account.address)
         }
 
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
     })
 
     test('cover every state endpoint for a standard SPL pool', async () => {
-        const config = Keypair.generate()
-        const baseMint = Keypair.generate()
+        const config = await generateKeyPairSigner()
+        const baseMint = await generateKeyPairSigner()
         const curveConfig = buildTestCurveConfig()
 
         await createStandardConfigAndPool(config, baseMint, curveConfig)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         await assertStateEndpoints({
-            config: config.publicKey,
+            config: config.address,
             pool,
-            baseMint: baseMint.publicKey,
-            owner: partner.publicKey,
-            creator: poolCreator.publicKey,
+            baseMint: baseMint.address,
+            owner: partner.address,
+            creator: poolCreator.address,
             expectedTokenType: TokenType.SPLToken,
             expectTransferHook: false,
         })
     })
 
     test('getPoolConfigsByOwner filters on the fee claimer, not the leftover receiver', async () => {
-        const config = Keypair.generate()
-        const leftoverReceiver = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: leftoverReceiver.publicKey,
-            payer: partner.publicKey,
+        const config = await generateKeyPairSigner()
+        const leftoverReceiver = await generateKeyPairSigner()
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: leftoverReceiver.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...buildTestCurveConfig(),
         })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        await sendTransaction(svm, instructions, partner)
 
         const [byFeeClaimer, byLeftoverReceiver] = await Promise.all([
-            dbcClient.state.getPoolConfigsByOwner(partner.publicKey),
-            dbcClient.state.getPoolConfigsByOwner(leftoverReceiver.publicKey),
+            dbcClient.state.getPoolConfigsByOwner(partner.address),
+            dbcClient.state.getPoolConfigsByOwner(leftoverReceiver.address),
         ])
-        expectAccountListToContain(byFeeClaimer, config.publicKey)
+        expectAccountListToContain(byFeeClaimer, config.address)
         expect(byLeftoverReceiver).toHaveLength(0)
     })
 
     test('cover every state endpoint for a transfer-hook pool', async () => {
-        const config = Keypair.generate()
-        const baseMint = Keypair.generate()
+        const config = await generateKeyPairSigner()
+        const baseMint = await generateKeyPairSigner()
         const curveConfig = buildTransferHookCurveConfig()
 
         await createTransferHookConfigAndPool(config, baseMint, curveConfig)
 
-        const pool = derivePool(config.publicKey, baseMint.publicKey)
+        const pool = await derivePool(config.address, baseMint.address)
         await assertStateEndpoints({
-            config: config.publicKey,
+            config: config.address,
             pool,
-            baseMint: baseMint.publicKey,
-            owner: partner.publicKey,
-            creator: poolCreator.publicKey,
+            baseMint: baseMint.address,
+            owner: partner.address,
+            creator: poolCreator.address,
             expectedTokenType: TokenType.Token2022,
             expectTransferHook: true,
         })
     })
 
     test('the kind lookups find nothing at an address that is not a pool or config', async () => {
-        const unknown = Keypair.generate().publicKey
+        const unknown = (await generateKeyPairSigner()).address
 
-        for (const address of [unknown, partner.publicKey]) {
+        for (const address of [unknown, partner.address]) {
             expect(await dbcClient.state.getPoolWithKind(address)).toBeNull()
             expect(await dbcClient.state.isTransferHookPool(address)).toBe(
                 false
@@ -119,11 +119,11 @@ describe('state query endpoints', { timeout: 90000 }, () => {
     })
 
     async function assertStateEndpoints(params: {
-        config: PublicKey
-        pool: PublicKey
-        baseMint: PublicKey
-        owner: PublicKey
-        creator: PublicKey
+        config: Address
+        pool: Address
+        baseMint: Address
+        owner: Address
+        creator: Address
         expectedTokenType: TokenType
         expectTransferHook: boolean
     }) {
@@ -176,25 +176,23 @@ describe('state query endpoints', { timeout: 90000 }, () => {
         expect(configState).not.toBeNull()
         expect(configState!.tokenType).toBe(expectedTokenType)
         expect(poolState).not.toBeNull()
-        expect(poolState!.poolState.baseMint.toString()).toBe(
-            baseMint.toString()
-        )
+        expect(poolState!.poolState.baseMint).toBe(baseMint)
 
         expectAccountListToContain(configs, config)
         expectAccountListToContain(configsByOwner, config)
         expectAccountListToContain(pools, pool)
         expectAccountListToContain(poolsByConfig, pool)
         expectAccountListToContain(poolsByCreator, pool)
-        expect(poolByBaseMint?.publicKey.toString()).toBe(pool.toString())
+        expect(poolByBaseMint?.publicKey).toBe(pool)
 
-        expect(migrationQuoteThreshold.gt(new BN(0))).toBe(true)
+        expect(migrationQuoteThreshold > 0n).toBe(true)
         expect(quoteTokenProgress).toBe(0)
         expect(baseTokenProgress).toBe(0)
-        expect(poolFeeMetrics.total.totalTradingQuoteFee.isZero()).toBe(true)
-        expect(poolFeeBreakdown.partner.unclaimedQuoteFee.isZero()).toBe(true)
+        expect(poolFeeMetrics.total.totalTradingQuoteFee).toBe(0n)
+        expect(poolFeeBreakdown.partner.unclaimedQuoteFee).toBe(0n)
         expectPoolFeeListToContain(poolsFeesByConfig, pool)
         expectPoolFeeListToContain(poolsFeesByCreator, pool)
-        expect(poolSurplus.total.isZero()).toBe(true)
+        expect(poolSurplus.total).toBe(0n)
         expect(poolSurplus.partnerWithdrawn).toBe(false)
         expect(poolSurplus.creatorWithdrawn).toBe(false)
 
@@ -203,9 +201,7 @@ describe('state query endpoints', { timeout: 90000 }, () => {
             dbcClient.state.getPoolConfigWithKind(config),
         ])
         expect(poolKind!.isTransferHookPool).toBe(expectTransferHook)
-        expect(poolKind!.virtualPool.poolState.baseMint.equals(baseMint)).toBe(
-            true
-        )
+        expect(poolKind!.virtualPool.poolState.baseMint).toBe(baseMint)
         expect(await dbcClient.state.isTransferHookPool(pool)).toBe(
             expectTransferHook
         )
@@ -213,12 +209,8 @@ describe('state query endpoints', { timeout: 90000 }, () => {
         expect(await dbcClient.state.isTransferHookConfig(config)).toBe(
             expectTransferHook
         )
-        expect(
-            configKind!.transferHookConfig?.transferHookProgram.toString()
-        ).toBe(
-            expectTransferHook
-                ? TRANSFER_HOOK_COUNTER_PROGRAM_ID.toString()
-                : undefined
+        expect(configKind!.transferHookConfig?.transferHookProgram).toBe(
+            expectTransferHook ? TRANSFER_HOOK_COUNTER_PROGRAM_ID : undefined
         )
 
         const [poolMetadata, partnerMetadata] = await Promise.all([
@@ -230,78 +222,63 @@ describe('state query endpoints', { timeout: 90000 }, () => {
     }
 
     async function createStandardConfigAndPool(
-        config: Keypair,
-        baseMint: Keypair,
+        config: KeyPairSigner,
+        baseMint: KeyPairSigner,
         curveConfig: ConfigParameters
     ) {
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-        })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+            })
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: TOKEN_NAME,
-            symbol: TOKEN_SYMBOL,
-            uri: TOKEN_URI,
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
-        createPoolTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: TOKEN_NAME,
+                symbol: TOKEN_SYMBOL,
+                uri: TOKEN_URI,
+                payer: poolCreator,
+                poolCreator,
+            })
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
     }
 
     async function createTransferHookConfigAndPool(
-        config: Keypair,
-        baseMint: Keypair,
+        config: KeyPairSigner,
+        baseMint: KeyPairSigner,
         curveConfig: ConfigParameters
     ) {
-        const createConfigTx =
+        const { instructions: createConfigInstructions } =
             await dbcClient.partner.createConfigWithTransferHook({
-                config: config.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: partner.publicKey,
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
                 quoteMint: NATIVE_MINT,
                 transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
                 ...curveConfig,
             })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        const createPoolTx = await dbcClient.creator.createPoolWithTransferHook(
-            {
-                baseMint: baseMint.publicKey,
-                config: config.publicKey,
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPoolWithTransferHook({
+                baseMint,
+                config: config.address,
                 name: TOKEN_NAME,
                 symbol: TOKEN_SYMBOL,
                 uri: TOKEN_URI,
-                payer: poolCreator.publicKey,
-                poolCreator: poolCreator.publicKey,
+                payer: poolCreator,
+                poolCreator,
                 transferHookProgram: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
-            }
-        )
-        createPoolTx.feePayer = poolCreator.publicKey
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
+            })
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
     }
 })
 
@@ -312,24 +289,20 @@ function buildTransferHookCurveConfig(): ConfigParameters {
     }
 }
 
-function derivePool(config: PublicKey, baseMint: PublicKey): PublicKey {
+function derivePool(config: Address, baseMint: Address): Promise<Address> {
     return deriveDbcPoolAddress(NATIVE_MINT, baseMint, config)
 }
 
 function expectAccountListToContain(
-    accounts: Array<{ publicKey: PublicKey }>,
-    expected: PublicKey
+    accounts: Array<{ publicKey: Address }>,
+    expected: Address
 ) {
-    expect(accounts.map((account) => account.publicKey.toString())).toContain(
-        expected.toString()
-    )
+    expect(accounts.map((account) => account.publicKey)).toContain(expected)
 }
 
 function expectPoolFeeListToContain(
-    fees: Array<{ poolAddress: PublicKey }>,
-    expectedPool: PublicKey
+    fees: Array<{ poolAddress: Address }>,
+    expectedPool: Address
 ) {
-    expect(fees.map((fee) => fee.poolAddress.toString())).toContain(
-        expectedPool.toString()
-    )
+    expect(fees.map((fee) => fee.poolAddress)).toContain(expectedPool)
 }

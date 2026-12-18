@@ -7,7 +7,6 @@ import {
 } from '../src'
 import { getFeeNumeratorFromIncludedAmount } from '../src/math'
 import { expect, test, describe } from 'vitest'
-import BN from 'bn.js'
 
 describe('Rate Limiter tests', () => {
     test('getRateLimiterParams', () => {
@@ -28,46 +27,44 @@ describe('Rate Limiter tests', () => {
         )
 
         expect(params.baseFeeMode).toBe(BaseFeeMode.RateLimiter)
-        expect(params.cliffFeeNumerator.toNumber()).toBe(
-            bpsToFeeNumerator(baseFeeBps).toNumber()
-        )
+        expect(params.cliffFeeNumerator).toBe(bpsToFeeNumerator(baseFeeBps))
         expect(params.firstFactor).toBeGreaterThan(0) // feeIncrementBps
-        expect(params.secondFactor.toNumber()).toBe(maxLimiterDuration)
-        expect(params.thirdFactor.toNumber()).toBe(
-            referenceAmount * 10 ** tokenQuoteDecimal
+        expect(params.secondFactor).toBe(BigInt(maxLimiterDuration))
+        expect(params.thirdFactor).toBe(
+            BigInt(referenceAmount * 10 ** tokenQuoteDecimal)
         )
 
         const fee = getFeeNumeratorFromIncludedAmount(
             params.cliffFeeNumerator,
-            new BN(referenceAmount * 1e9),
-            new BN(feeIncrementBps),
-            new BN(0.4 * 1e9)
+            BigInt(referenceAmount * 1e9),
+            BigInt(feeIncrementBps),
+            BigInt(0.4 * 1e9)
         )
 
         const fee2 = getFeeNumeratorFromIncludedAmount(
             params.cliffFeeNumerator,
-            new BN(referenceAmount * 1e9),
-            new BN(feeIncrementBps),
-            new BN(0.2 * 1e9)
+            BigInt(referenceAmount * 1e9),
+            BigInt(feeIncrementBps),
+            BigInt(0.2 * 1e9)
         )
 
         const fee3 = getFeeNumeratorFromIncludedAmount(
             params.cliffFeeNumerator,
-            new BN(referenceAmount * 1e9),
-            new BN(feeIncrementBps),
-            new BN(0.1 * 1e9)
+            BigInt(referenceAmount * 1e9),
+            BigInt(feeIncrementBps),
+            BigInt(0.1 * 1e9)
         )
 
         const fee4 = getFeeNumeratorFromIncludedAmount(
             params.cliffFeeNumerator,
-            new BN(referenceAmount * 1e9),
-            new BN(feeIncrementBps),
-            new BN(1 * 1e9)
+            BigInt(referenceAmount * 1e9),
+            BigInt(feeIncrementBps),
+            BigInt(1 * 1e9)
         )
 
-        expect(fee.toNumber()).toBeGreaterThan(fee2.toNumber())
-        expect(fee2.toNumber()).toBe(fee3.toNumber())
-        expect(fee4.toNumber()).toBeGreaterThan(fee.toNumber())
+        expect(fee > fee2).toBe(true)
+        expect(fee2).toBe(fee3)
+        expect(fee4 > fee).toBe(true)
     })
 
     test('getBaseFeeParams rejects RateLimiter for new configs', () => {
