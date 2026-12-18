@@ -1298,7 +1298,7 @@ interface CreateConfigAndPoolWithFirstBuyParams {
 An object of instructions containing:
 
 - `createConfigInstructions`: the config creation instructions. Signers: `payer`, `config`.
-- `createPoolWithFirstBuyInstructions`: the pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when `firstBuyParam` is provided.
+- `createPoolWithFirstBuyInstructions`: the pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when the first buy is included.
 
 **Example**
 
@@ -1415,7 +1415,7 @@ const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
 **Notes**
 
 - The `createConfigInstructions` require the payer and config to sign the transaction.
-- The `createPoolWithFirstBuyInstructions` require the payer, poolCreator, and baseMint to sign the transaction. If `firstBuyParam` is provided, it also requires buyer/payer signatures for the appended first-buy instructions.
+- The `createPoolWithFirstBuyInstructions` require the payer, poolCreator, and baseMint to sign the transaction. If `firstBuyParam` is provided with `buyAmount > 0`, it also requires buyer/payer signatures for the appended first-buy instructions.
 - If the `firstBuyParam` is not provided, `createPoolWithFirstBuyInstructions` includes only pool-creation instructions.
 - The `receiver` parameter is an optional account. If provided, the token will be sent to the receiver address.
 
@@ -1458,7 +1458,7 @@ type CreateConfigAndPoolWithFirstBuyWithTransferHookParams =
 An object of instructions containing:
 
 - `createConfigInstructions`: the transfer-hook config creation instructions. Signers: `payer`, `config`.
-- `createPoolWithFirstBuyInstructions`: the transfer-hook pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when `firstBuyParam` is provided.
+- `createPoolWithFirstBuyInstructions`: the transfer-hook pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when the first buy is included.
 
 **Example**
 
@@ -3802,7 +3802,7 @@ const { instructions } = await client.creator.createPoolWithFirstBuy({
 **Notes**
 
 - The `poolCreator` is required to sign when creating the pool.
-- The `buyer` is required to sign when `firstBuyParam` is provided.
+- The `buyer` is required to sign when `firstBuyParam` is provided with `buyAmount > 0`.
 - The `minimumAmountOut` parameter protects against slippage. Set it to a value slightly lower than the expected output.
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The `receiver` parameter is an optional account. If provided, the token will be sent to the receiver address.
@@ -3882,7 +3882,7 @@ const { instructions } =
 - `transferHookAccountsInfo` and `transferHookAccounts` are required. The base mint does not exist yet, so neither the SDK nor `addExtraAccountMetasForExecute` can read the hook's accounts from chain, and an empty list throws. Derive them yourself: the extra account meta list PDA of the hook program for `baseMint`, the accounts that list will hold, and the hook program, with one `AccountsType.TransferHookBase` slice per buy giving their count.
 - The hook's extra account meta list for `baseMint` cannot exist before the pool creates the mint either. Insert its initialize instruction right after the pool initialization instruction, before the first buy.
 - `createPoolParam.transferHookProgram` is optional and defaults to the config's transfer hook program.
-- The `buyer` is required to sign when `firstBuyParam` is provided.
+- The `buyer` is required to sign when `firstBuyParam` is provided with `buyAmount > 0`.
 
 ---
 
