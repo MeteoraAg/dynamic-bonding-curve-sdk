@@ -36,7 +36,7 @@ jobs:
         run: pnpm -w run lint
 
       - name: Generated client matches the IDL
-        run: pnpm --filter @meteora-ag/dynamic-bonding-curve-sdk generate && git add --intent-to-add packages/dynamic-bonding-curve/src/generated && git diff --exit-code --stat -- packages/dynamic-bonding-curve/src/generated
+        run: pnpm --filter @meteora-ag/dynamic-bonding-curve-sdk generate && git add --intent-to-add packages/dynamic-bonding-curve/src/generated && git diff --exit-code --stat HEAD -- packages/dynamic-bonding-curve/src/generated
 
   typecheck:
     name: Type Check
