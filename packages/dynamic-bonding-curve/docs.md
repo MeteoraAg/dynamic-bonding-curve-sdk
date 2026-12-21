@@ -2755,6 +2755,7 @@ interface SwapParams {
     pool: Address // The pool address
     referralTokenAccount: Address | null // The referral token account (optional)
     payer?: TransactionSigner // The payer of the transaction (optional)
+    receiver?: Address // The wallet that receives the output (optional, defaults to owner)
 }
 ```
 
@@ -2802,6 +2803,7 @@ const { instructions } = await client.pool.swap({
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The pool address can be derived using `deriveDbcPoolAddress`.
 - The `payer` parameter is optional. If not provided, the owner will be used as the payer to fund ATA creation.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
 
 ---
 
@@ -2903,6 +2905,7 @@ interface Swap2Params {
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
     referralTokenAccount: Address | null // The referral token account (optional)
     payer?: TransactionSigner // The payer of the transaction (optional)
+    receiver?: Address // The wallet that receives the output (optional, defaults to owner)
 } & (
     | {
           swapMode: SwapMode.ExactIn // Swap exact input amount
@@ -2971,6 +2974,7 @@ const { instructions } = await client.pool.swap2({
 - `minimumAmountOut` (`ExactIn`, `PartialFill`) and `maximumAmountIn` (`ExactOut`) protect against slippage. Take them from [swapQuote2](#swapquote2), which returns them with `slippageBps` applied.
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The `payer` parameter is optional. If not provided, the owner will be used as the payer to fund ATA creation.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
 
 ---
 
@@ -2993,6 +2997,7 @@ interface Swap2Params {
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
     referralTokenAccount: Address | null // The referral token account (optional)
     payer?: TransactionSigner // The payer of the transaction (optional)
+    receiver?: Address // The wallet that receives the output (optional, defaults to owner)
 } & (
     | {
           swapMode: SwapMode.ExactIn // Swap exact input amount
@@ -3056,6 +3061,7 @@ const { instructions } = await client.pool.swap2WithTransferHook({
 - Use this function for pools whose base mint has a Token-2022 transfer hook.
 - The SDK derives and appends the transfer-hook remaining accounts for the base mint.
 - If `referralTokenAccount` is provided, the SDK includes both base and referral transfer-hook account groups.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
 
 ---
 

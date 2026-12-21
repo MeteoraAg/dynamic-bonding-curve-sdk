@@ -534,6 +534,8 @@ export type SwapParams = {
     referralTokenAccount: Address | null
     /** Pays for token account creation; owner signs the swap itself. */
     payer?: TransactionSigner
+    /** Receives the output in its associated token account. Defaults to owner. */
+    receiver?: Address
 }
 
 export type Swap2Params = {
@@ -543,6 +545,8 @@ export type Swap2Params = {
     referralTokenAccount: Address | null
     /** Pays for token account creation; owner signs the swap itself. */
     payer?: TransactionSigner
+    /** Receives the output in its associated token account. Defaults to owner. */
+    receiver?: Address
 } & (
     | {
           swapMode: SwapMode.ExactIn

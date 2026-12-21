@@ -8,6 +8,7 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 
 - A client generated from the IDL with Codama, exported next to the services. For each instruction of the program it has a builder and a parser (`get<Name>Instruction`, `parse<Name>Instruction`), for each account a decoder and fetchers (`decode<Name>`, `fetch<Name>`, `fetchAll<Name>`), and for each event a decoder (`get<Name>EventDecoder`), with the program's errors as `DYNAMIC_BONDING_CURVE_ERROR__<NAME>`.
 - The constants `DEFAULT_ADDRESS`, `NATIVE_MINT` and `NATIVE_MINT_2022`, and the types `DbcRpc` and `ProgramAccount`. `getTransferFeeConfig` on `./math`.
+- `swap`, `swap2` and `swap2WithTransferHook` take an optional `receiver`. The output goes to the receiver's associated token account, which the payer creates when it is missing. The input still comes from `owner`, who signs. A receiver other than `owner` keeps a SOL output as wrapped SOL (PR #121, seekdaseek).
 
 ### Changed
 

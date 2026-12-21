@@ -154,8 +154,13 @@ export async function prepareSwapAccounts(params: {
         )
     }
 
+    // Closing another wallet's wrapped SOL account needs its signature, so a
+    // SOL output sent to one stays wrapped.
+    const unwrapsOutput =
+        isNativeSol(params.outputMint) &&
+        params.outputOwner === params.unwrapAuthority.address
     const postInstructions: Instruction[] = []
-    if (isNativeSol(params.inputMint) || isNativeSol(params.outputMint)) {
+    if (isNativeSol(params.inputMint) || unwrapsOutput) {
         postInstructions.push(
             await unwrapSOLInstruction(
                 params.unwrapAuthority,
