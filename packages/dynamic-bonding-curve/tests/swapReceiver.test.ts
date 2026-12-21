@@ -1,11 +1,13 @@
 import {
+    createAddressWithSeed,
     generateKeyPairSigner,
     isSignerRole,
     type Address,
     type Instruction,
     type KeyPairSigner,
 } from '@solana/kit'
-import { TOKEN_PROGRAM_ADDRESS } from '@solana-program/token-2022'
+import { getTransferSolInstruction } from '@solana-program/system'
+import { getTokenSize, TOKEN_PROGRAM_ADDRESS } from '@solana-program/token-2022'
 import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
 import { buildTestCurveConfig, fundSol } from './utils/common'
@@ -160,7 +162,7 @@ describe('swap receiver Tests', { timeout: 60000 }, () => {
         ).toBe(amountOut)
     })
 
-    test('swap2 sell sends the SOL output to the receiver as wrapped SOL', async () => {
+    async function sellToReceiver(donation = 0n) {
         const { instructions: buyInstructions } = await dbcClient.pool.swap2({
             swapMode: SwapMode.ExactIn,
             owner: user,
@@ -182,6 +184,30 @@ describe('swap receiver Tests', { timeout: 60000 }, () => {
         )
         expect(svm.getAccount(userWrappedSol).exists).toBe(false)
 
+        const temporaryWsol = await createAddressWithSeed({
+            baseAddress: user.address,
+            seed: 'dbc-swap-wsol',
+            programAddress: TOKEN_PROGRAM_ADDRESS,
+        })
+        if (donation > 0n) {
+            await sendTransaction(
+                svm,
+                [
+                    getTransferSolInstruction({
+                        source: poolCreator,
+                        destination: temporaryWsol,
+                        amount: donation,
+                    }),
+                ],
+                poolCreator
+            )
+        }
+
+        const poolState = await dbcClient.state.getPool(pool)
+        const quoteVault = poolState!.poolState.quoteVault
+        const vaultBefore = getTokenAmount(svm, quoteVault)
+        const receiverBefore = svm.getBalance(receiver.address) ?? 0n
+
         const { instructions } = await dbcClient.pool.swap2({
             swapMode: SwapMode.ExactIn,
             owner: user,
@@ -195,13 +221,28 @@ describe('swap receiver Tests', { timeout: 60000 }, () => {
         expectOnlyUserSigns(instructions)
         await sendTransaction(svm, instructions, user)
 
+        const rent = svm.minimumBalanceForRentExemption(BigInt(getTokenSize()))
+        const output = vaultBefore - getTokenAmount(svm, quoteVault)
+        expect((svm.getBalance(receiver.address) ?? 0n) - receiverBefore).toBe(
+            output + rent + donation
+        )
         expect(getTokenAmount(svm, userBaseAccount)).toBe(held - sold)
         const receiverWrappedSol = await associatedTokenAddress(
             NATIVE_MINT,
             receiver.address,
             TOKEN_PROGRAM_ADDRESS
         )
-        expect(getTokenAmount(svm, receiverWrappedSol) > 0n).toBe(true)
+        expect(svm.getAccount(receiverWrappedSol).exists).toBe(false)
+        expect(svm.getAccount(temporaryWsol).exists).toBe(false)
+        expect(svm.getAccount(userWrappedSol).exists).toBe(false)
+    }
+
+    test('swap2 sell sends the SOL output to the receiver as SOL', async () => {
+        await sellToReceiver()
+    })
+
+    test('swap2 sell to a receiver succeeds after someone sends lamports to the temporary wSOL account', async () => {
+        await sellToReceiver(svm.minimumBalanceForRentExemption(0n))
     })
 
     test('a receiver equal to the owner builds the same instructions as no receiver', async () => {

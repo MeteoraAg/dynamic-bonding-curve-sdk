@@ -41,7 +41,7 @@ export class PoolService extends DynamicBondingCurveProgram {
     /**
      * Pool state, token accounts and the instruction accounts shared by the
      * swap builders. Wraps SOL on the input side and unwraps it after the swap
-     * when either side is SOL.
+     * when either side is SOL. A SOL output reaches `receiver` as SOL.
      */
     private async prepareSwap(params: {
         pool: Address

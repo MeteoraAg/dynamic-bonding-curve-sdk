@@ -264,7 +264,7 @@ const client = new DynamicBondingCurveClient(rpc)
 
 - Builders return `{ instructions }`, or an object with the instructions of each transaction, as their Returns say. `instructions` are the Kit instructions of one transaction, in order, without a fee payer or a lifetime; see [Sending a Transaction](#sending-a-transaction).
 - A builder parameter is a `TransactionSigner` when its account signs and an `Address` otherwise. The signers are attached to the instructions, so `signTransactionMessageWithSigners` signs with each of them. For a key that signs somewhere else, pass `createNoopSigner(address)`.
-- Token accounts are not parameters. A builder uses the associated token accounts of the wallets it names and creates the missing ones, funded by its `payer`, or by its signer when it takes no `payer`. For native SOL, a swap or a first buy wraps the amount being paid from the owner's lamports. A swap, a first buy or a withdrawal of the surplus or the migration fee closes the owner's wrapped SOL account at the end, so the owner signs. A fee claim sends native SOL to `receiver` as SOL through a temporary account derived from the claimer.
+- Token accounts are not parameters. A builder uses the associated token accounts of the wallets it names and creates the missing ones, funded by its `payer`, or by its signer when it takes no `payer`. For native SOL, a swap or a first buy wraps the amount being paid from the owner's lamports. A swap, a first buy or a withdrawal of the surplus or the migration fee closes the owner's wrapped SOL account at the end, so the owner signs. A fee claim sends native SOL to `receiver` as SOL through a temporary account derived from the claimer. A swap sends a SOL output to a `receiver` other than the owner the same way, through a temporary account derived from the owner.
 - Reads use the default commitment of `rpc`, which is `confirmed` for `createSolanaRpc`.
 
 ---
@@ -2803,7 +2803,7 @@ const { instructions } = await client.pool.swap({
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The pool address can be derived using `deriveDbcPoolAddress`.
 - The `payer` parameter is optional. If not provided, the owner will be used as the payer to fund ATA creation.
-- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver gets it as SOL, through a temporary wrapped SOL account derived from the `owner`, and also gets that account's rent, which the payer funds.
 
 ---
 
@@ -2974,7 +2974,7 @@ const { instructions } = await client.pool.swap2({
 - `minimumAmountOut` (`ExactIn`, `PartialFill`) and `maximumAmountIn` (`ExactOut`) protect against slippage. Take them from [swapQuote2](#swapquote2), which returns them with `slippageBps` applied.
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The `payer` parameter is optional. If not provided, the owner will be used as the payer to fund ATA creation.
-- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver gets it as SOL, through a temporary wrapped SOL account derived from the `owner`, and also gets that account's rent, which the payer funds.
 
 ---
 
@@ -3061,7 +3061,7 @@ const { instructions } = await client.pool.swap2WithTransferHook({
 - Use this function for pools whose base mint has a Token-2022 transfer hook.
 - The SDK derives and appends the transfer-hook remaining accounts for the base mint.
 - If `referralTokenAccount` is provided, the SDK includes both base and referral transfer-hook account groups.
-- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver keeps it as wrapped SOL, because closing that account needs the receiver's signature.
+- The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver gets it as SOL, through a temporary wrapped SOL account derived from the `owner`, and also gets that account's rent, which the payer funds.
 
 ---
 
