@@ -30,6 +30,10 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 - `createDbcProgram`, the `CreateDammV1MigrationMetadataAccounts` type, the `connection`, `commitment` and `program` properties of the client and the `program` property of the services. The client has `rpc`.
 - The dependencies `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token` and `bn.js`.
 
+### Fixed
+
+- `swap2WithTransferHook`, `claimPartnerTradingFee2` and `claimCreatorTradingFee2` resolve the transfer hook's accounts when the same transaction creates the token account that receives the base token. A hook that derives an account from that token account's data made these calls throw (issue #122).
+
 ## [2.0.1] - 2026-11-13
 
 ### Added

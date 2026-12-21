@@ -238,6 +238,7 @@ export class PoolService extends DynamicBondingCurveProgram {
                       source: baseVault,
                       destination: accounts.outputTokenAccount,
                       authority: poolAuthority,
+                      recipient: params.receiver ?? owner.address,
                   },
         ]
         if (

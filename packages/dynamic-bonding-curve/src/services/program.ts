@@ -129,6 +129,8 @@ export type TransferHookTransfer = {
     source: Address
     destination: Address
     authority: Address
+    /** The wallet whose associated token account is `destination`, when this transaction may create it. */
+    recipient?: Address
 }
 
 export class DynamicBondingCurveProgram {
@@ -823,6 +825,7 @@ export class DynamicBondingCurveProgram {
                               source: poolState.baseVault,
                               destination: tokenAAccount,
                               authority: programAccounts.poolAuthority,
+                              recipient: feeReceiver,
                           },
                       ]
                   )
@@ -864,6 +867,7 @@ export class DynamicBondingCurveProgram {
                     mint,
                     destination: transfer.destination,
                     owner: transfer.authority,
+                    recipient: transfer.recipient,
                     amount: 0n,
                 })
             slices.push({
