@@ -1,18 +1,15 @@
 import {
-    AccountMeta,
-    Commitment,
-    Connection,
-    PublicKey,
-    SYSVAR_INSTRUCTIONS_PUBKEY,
-    TransactionInstruction,
-} from '@solana/web3.js'
+    AccountRole,
+    address,
+    type AccountMeta,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+import { getCreateAssociatedTokenIdempotentInstruction } from '@solana-program/token-2022'
+import { getCurrentPoint, type DbcRpc } from './chain'
 import {
-    createAssociatedTokenAccountIdempotentInstruction,
-    getAssociatedTokenAddressSync,
-} from '@solana/spl-token'
-import BN from 'bn.js'
-import { getCurrentPoint } from './chain'
-import {
+    findAssociatedTokenAccount,
     getOrCreateATAInstruction,
     unwrapSOLInstruction,
     wrapSOLInstruction,
@@ -26,15 +23,19 @@ import {
     TradeDirection,
 } from '../types'
 
+const SYSVAR_INSTRUCTIONS_ADDRESS = address(
+    'Sysvar1nstructions1111111111111111111111111'
+)
+
 /**
  * Whether the rate limiter applies to a swap right now, for callers who build
  * the swap instruction themselves and have to pass the instructions sysvar.
  */
 export async function rateLimiterApplied(params: {
-    connection: Connection
+    rpc: DbcRpc
     baseFee: BaseFee
     activationType: ActivationType
-    activationPoint: BN
+    activationPoint: bigint
     swapBaseForQuote: boolean
 }): Promise<boolean> {
     const { baseFee } = params
@@ -43,7 +44,7 @@ export async function rateLimiterApplied(params: {
     }
 
     const currentPoint = await getCurrentPoint(
-        params.connection,
+        params.rpc,
         params.activationType
     )
     return isRateLimiterApplied(
@@ -54,7 +55,7 @@ export async function rateLimiterApplied(params: {
             : TradeDirection.QuoteToBase,
         baseFee.secondFactor,
         baseFee.thirdFactor,
-        new BN(baseFee.firstFactor)
+        BigInt(baseFee.firstFactor)
     )
 }
 
@@ -65,61 +66,57 @@ export async function rateLimiterApplied(params: {
  */
 async function getOrCreateSwapTokenAccount(
     params: {
-        connection: Connection
-        commitment: Commitment
-        payer: PublicKey
+        rpc: DbcRpc
+        payer: TransactionSigner
     },
-    mint: PublicKey,
-    owner: PublicKey,
-    tokenProgram: PublicKey
-): Promise<{ ataPubkey: PublicKey; ix?: TransactionInstruction }> {
+    mint: Address,
+    owner: Address,
+    tokenProgram: Address
+): Promise<{ ataPubkey: Address; ix?: Instruction }> {
     if (!isNativeSol(mint)) {
         return getOrCreateATAInstruction(
-            params.connection,
+            params.rpc,
             mint,
             owner,
             params.payer,
-            tokenProgram,
-            params.commitment
+            tokenProgram
         )
     }
-    const ataPubkey = getAssociatedTokenAddressSync(
+    const ataPubkey = await findAssociatedTokenAccount(
         mint,
         owner,
-        true,
         tokenProgram
     )
     return {
         ataPubkey,
-        ix: createAssociatedTokenAccountIdempotentInstruction(
-            params.payer,
-            ataPubkey,
+        ix: getCreateAssociatedTokenIdempotentInstruction({
+            payer: params.payer,
+            ata: ataPubkey,
             owner,
             mint,
-            tokenProgram
-        ),
+            tokenProgram,
+        }),
     }
 }
 
 /** Create the input and output token accounts of a swap, wrap and unwrap SOL, and add the instructions sysvar. */
 export async function prepareSwapAccounts(params: {
-    connection: Connection
-    commitment: Commitment
-    payer: PublicKey
-    inputOwner: PublicKey
-    outputOwner: PublicKey
-    unwrapAuthority: PublicKey
-    inputMint: PublicKey
-    outputMint: PublicKey
-    inputTokenProgram: PublicKey
-    outputTokenProgram: PublicKey
-    wrapAmount: BN
+    rpc: DbcRpc
+    payer: TransactionSigner
+    inputOwner: TransactionSigner
+    outputOwner: Address
+    unwrapAuthority: TransactionSigner
+    inputMint: Address
+    outputMint: Address
+    inputTokenProgram: Address
+    outputTokenProgram: Address
+    wrapAmount: bigint
     includeInstructionSysvar: boolean
 }): Promise<{
-    inputTokenAccount: PublicKey
-    outputTokenAccount: PublicKey
-    preInstructions: TransactionInstruction[]
-    postInstructions: TransactionInstruction[]
+    inputTokenAccount: Address
+    outputTokenAccount: Address
+    preInstructions: Instruction[]
+    postInstructions: Instruction[]
     remainingAccounts: AccountMeta[]
 }> {
     const [
@@ -129,7 +126,7 @@ export async function prepareSwapAccounts(params: {
         getOrCreateSwapTokenAccount(
             params,
             params.inputMint,
-            params.inputOwner,
+            params.inputOwner.address,
             params.inputTokenProgram
         ),
         getOrCreateSwapTokenAccount(
@@ -140,7 +137,7 @@ export async function prepareSwapAccounts(params: {
         ),
     ])
 
-    const preInstructions: TransactionInstruction[] = []
+    const preInstructions: Instruction[] = []
     if (createInputAtaIx) {
         preInstructions.push(createInputAtaIx)
     }
@@ -152,24 +149,26 @@ export async function prepareSwapAccounts(params: {
             ...wrapSOLInstruction(
                 params.inputOwner,
                 inputTokenAccount,
-                BigInt(params.wrapAmount.toString())
+                params.wrapAmount
             )
         )
     }
 
-    const postInstructions: TransactionInstruction[] = []
+    const postInstructions: Instruction[] = []
     if (isNativeSol(params.inputMint) || isNativeSol(params.outputMint)) {
         postInstructions.push(
-            unwrapSOLInstruction(params.unwrapAuthority, params.unwrapAuthority)
+            await unwrapSOLInstruction(
+                params.unwrapAuthority,
+                params.unwrapAuthority.address
+            )
         )
     }
 
     const remainingAccounts: AccountMeta[] = params.includeInstructionSysvar
         ? [
               {
-                  pubkey: SYSVAR_INSTRUCTIONS_PUBKEY,
-                  isSigner: false,
-                  isWritable: false,
+                  address: SYSVAR_INSTRUCTIONS_ADDRESS,
+                  role: AccountRole.READONLY,
               },
           ]
         : []

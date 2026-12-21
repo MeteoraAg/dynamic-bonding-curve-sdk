@@ -2,6 +2,11 @@
 
 ## Table of Contents
 
+- [Client](#client)
+    - [DynamicBondingCurveClient](#dynamicbondingcurveclient)
+    - [Sending a Transaction](#sending-a-transaction)
+    - [Generated Client](#generated-client)
+
 - [Partner Functions](#partner-functions)
     - [createConfig](#createconfig)
     - [createConfig2](#createconfig2)
@@ -94,7 +99,6 @@
     - [deriveTokenBadgeAddress](#derivetokenbadgeaddress)
     - [getCurrentPoint](#getcurrentpoint)
     - [prepareSwapAmountParam](#prepareswapamountparam)
-    - [createDbcProgram](#createdbcprogram)
     - [deriveBaseKeyForLocker](#derivebasekeyforlocker)
     - [deriveDammV1MigrationMetadataAddress](#derivedammv1migrationmetadataaddress)
     - [deriveDbcEventAuthority](#derivedbceventauthority)
@@ -115,7 +119,7 @@
     - [bpsToFeeNumerator](#bpstofeenumerator)
     - [convertToLamports](#converttolamports)
     - [feeNumeratorToBps](#feenumeratortobps)
-    - [fromDecimalToBN](#fromdecimaltobn)
+    - [fromDecimalToBigInt](#fromdecimaltobigint)
 
 - [Calculation Functions](#calculation-functions)
     - [getFeeSchedulerParams](#getfeeschedulerparams)
@@ -215,6 +219,202 @@
     - [liveCurve](#livecurve)
     - [getFeeNumeratorFromIncludedAmount](#getfeenumeratorfromincludedamount)
 
+## Client
+
+### DynamicBondingCurveClient
+
+Entry point. Holds the RPC and one service per area.
+
+**Function**
+
+```typescript
+new DynamicBondingCurveClient(rpc)
+```
+
+**Parameters**
+
+```typescript
+rpc: DbcRpc // A Kit RPC with getAccountInfo, getBlockTime, getEpochInfo, getMinimumBalanceForRentExemption, getMultipleAccounts, getProgramAccounts and getSlot, such as createSolanaRpc(url)
+```
+
+**Returns**
+
+```typescript
+class DynamicBondingCurveClient {
+    rpc: DbcRpc
+    pool: PoolService // Pool Functions
+    partner: PartnerService // Partner Functions
+    creator: CreatorService // Creator Functions
+    migration: MigrationService // Migration Functions
+    state: StateService // State Functions
+}
+```
+
+**Example**
+
+```typescript
+import { createSolanaRpc } from '@solana/kit'
+import { DynamicBondingCurveClient } from '@meteora-ag/dynamic-bonding-curve-sdk'
+
+const rpc = createSolanaRpc('https://api.mainnet-beta.solana.com')
+const client = new DynamicBondingCurveClient(rpc)
+```
+
+**Notes**
+
+- Builders return `{ instructions }`, or an object with the instructions of each transaction, as their Returns say. `instructions` are the Kit instructions of one transaction, in order, without a fee payer or a lifetime; see [Sending a Transaction](#sending-a-transaction).
+- A builder parameter is a `TransactionSigner` when its account signs and an `Address` otherwise. The signers are attached to the instructions, so `signTransactionMessageWithSigners` signs with each of them. For a key that signs somewhere else, pass `createNoopSigner(address)`.
+- Token accounts are not parameters. A builder uses the associated token accounts of the wallets it names and creates the missing ones, funded by its `payer`, or by its signer when it takes no `payer`. For native SOL, a swap or a first buy wraps the amount being paid from the owner's lamports. A swap, a first buy or a withdrawal of the surplus or the migration fee closes the owner's wrapped SOL account at the end, so the owner signs. A fee claim sends native SOL to `receiver` as SOL through a temporary account derived from the claimer.
+- Reads use the default commitment of `rpc`, which is `confirmed` for `createSolanaRpc`.
+
+---
+
+### Sending a Transaction
+
+The SDK builds instructions and leaves the transaction to the caller. This helper puts them in a transaction message, signs with the fee payer and with every signer the instructions carry, and sends it. The examples in this document use it as `send`, as in `await send(instructions, payer)` with the `instructions` of a builder such as `client.pool.swap2`.
+
+```typescript
+import {
+    appendTransactionMessageInstructions,
+    assertIsTransactionWithBlockhashLifetime,
+    createSolanaRpcSubscriptions,
+    createTransactionMessage,
+    pipe,
+    sendAndConfirmTransactionFactory,
+    setTransactionMessageFeePayerSigner,
+    setTransactionMessageLifetimeUsingBlockhash,
+    signTransactionMessageWithSigners,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+
+const rpcSubscriptions = createSolanaRpcSubscriptions(
+    'wss://api.mainnet-beta.solana.com'
+)
+const sendAndConfirm = sendAndConfirmTransactionFactory({
+    rpc,
+    rpcSubscriptions,
+})
+
+async function send(instructions: Instruction[], feePayer: TransactionSigner) {
+    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send()
+    const message = pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+        (m) => appendTransactionMessageInstructions(instructions, m)
+    )
+    const transaction = await signTransactionMessageWithSigners(message)
+    assertIsTransactionWithBlockhashLifetime(transaction)
+    await sendAndConfirm(transaction, { commitment: 'confirmed' })
+}
+```
+
+The transaction version is the caller's choice: the builders return the same instructions for every version, and the helper above sends them as version 0. A version 1 transaction has no default limits. Its compute unit limit and its loaded accounts data size limit are zero until the message sets them, and it fails with `MaxLoadedAccountsDataSizeExceeded` when they are left out. This variant of the helper takes both from a simulation. It uses the imports and `sendAndConfirm` of the helper above.
+
+```typescript
+import {
+    estimateResourceLimitsFactory,
+    setTransactionMessageComputeUnitLimit,
+    setTransactionMessageLoadedAccountsDataSizeLimit,
+} from '@solana/kit'
+
+const estimateResourceLimits = estimateResourceLimitsFactory({ rpc })
+
+async function send(instructions: Instruction[], feePayer: TransactionSigner) {
+    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send()
+    const message = pipe(
+        createTransactionMessage({ version: 1 }),
+        (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+        (m) => appendTransactionMessageInstructions(instructions, m)
+    )
+    const { computeUnitLimit, loadedAccountsDataSizeLimit } =
+        await estimateResourceLimits(message)
+    const transaction = await signTransactionMessageWithSigners(
+        pipe(
+            message,
+            (m) =>
+                setTransactionMessageComputeUnitLimit(
+                    Math.min(Math.ceil(computeUnitLimit * 1.2), 1_400_000),
+                    m
+                ),
+            (m) =>
+                setTransactionMessageLoadedAccountsDataSizeLimit(
+                    Math.ceil(loadedAccountsDataSizeLimit / 32_768) * 32_768,
+                    m
+                )
+        )
+    )
+    assertIsTransactionWithBlockhashLifetime(transaction)
+    await sendAndConfirm(transaction, { commitment: 'confirmed' })
+}
+```
+
+**Notes**
+
+- Any signer can be the fee payer. It need not be a signer of the instructions.
+- The builders add no compute budget instructions.
+- The version 1 helper sets the compute unit limit 20% over what the simulation used, up to the maximum of 1,400,000, because an instruction such as a swap can cost more by the time it lands. It rounds the loaded accounts data size up to the next 32 KiB, which leaves room for an account that is created or grows after the simulation.
+- On version 1 the limits and the priority fee are fields of the message, and compute budget instructions do nothing. The priority fee is a total in lamports, set with `setTransactionMessagePriorityFeeLamports`. On version 0 it is a price per compute unit, set with `setTransactionMessageComputeUnitPrice`.
+- A version 1 transaction holds up to 4,096 bytes and 64 accounts, and cannot use address lookup tables.
+- A wallet that does not support version 1 rejects the signing request. `getTransaction` returns a version 1 transaction only when `maxSupportedTransactionVersion` is `1`.
+- `withdrawLeftover` marks the config's leftover receiver as a signer when the withdrawal charges a transfer fee, without attaching a signer for it. Attach it with `addSignersToTransactionMessage` before signing.
+
+---
+
+### Generated Client
+
+The SDK exports a client generated from the IDL with [Codama](https://github.com/codama-idl/codama). It covers every instruction, account and event of the program, including what the services do not wrap.
+
+| Export                                                                                                               | For each    | Example                                                        |
+| -------------------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------- |
+| `get<Name>Instruction(input, config?)`                                                                               | Instruction | `getTransferPoolCreatorInstruction`                            |
+| `parse<Name>Instruction(instruction)`                                                                                | Instruction | `parseSwap2Instruction`                                        |
+| `fetch<Name>`, `fetchMaybe<Name>`, `fetchAll<Name>`, `fetchAllMaybe<Name>`                                           | Account     | `fetchAllVirtualPool(rpc, addresses)`                          |
+| `decode<Name>`, `get<Name>Decoder()`, `get<Name>Size()`, `<NAME>_DISCRIMINATOR`                                      | Account     | `decodeVirtualPool(encodedAccount)`                            |
+| `get<Name>EventDecoder()`, `<NAME>_EVENT_DISCRIMINATOR`                                                              | Event       | `getEvtSwap2EventDecoder()`                                    |
+| `DYNAMIC_BONDING_CURVE_ERROR__<NAME>`, `getDynamicBondingCurveErrorMessage(code)`, `isDynamicBondingCurveError(...)` | Error       | `DYNAMIC_BONDING_CURVE_ERROR__EXCEEDED_SLIPPAGE`               |
+| `identifyDynamicBondingCurveInstruction`, `identifyDynamicBondingCurveAccount`, `identifyDynamicBondingCurveEvent`   | Program     | `identifyDynamicBondingCurveInstruction(instruction)`          |
+| `dynamicBondingCurveProgram()`                                                                                       | Program     | A plugin for a Kit client built with `createClient().use(...)` |
+
+**Example**
+
+```typescript
+const instruction = getTransferPoolCreatorInstruction({
+    virtualPool: pool,
+    config,
+    creator,
+    newCreator,
+    eventAuthority: await deriveDbcEventAuthority(),
+    program: DYNAMIC_BONDING_CURVE_PROGRAM_ID,
+})
+
+const pools = await fetchAllVirtualPool(rpc, [poolA, poolB])
+
+if (
+    identifyDynamicBondingCurveInstruction(instruction) ===
+    DynamicBondingCurveInstruction.TransferPoolCreator
+) {
+    const { accounts, data } = parseTransferPoolCreatorInstruction(instruction)
+}
+```
+
+**Notes**
+
+- An instruction builder is synchronous and reads nothing, so it takes every account. `eventAuthority` is `deriveDbcEventAuthority()` and `program` is the program address.
+- `poolAuthority` defaults to the pool authority of the program.
+- Remaining accounts are not part of an input. Append them to the instruction's `accounts`.
+- An option inside a parameter struct takes `null` for none in the services and a Kit `Option` or `null` in the generated builders.
+- The generated `fetch` and `decode` functions do not check the account's owner or its discriminator. `VirtualPool` and `TransferHookPool` share a layout, so either decodes as the other; `client.state.getPoolWithKind` checks the discriminator and tells them apart.
+- `fetchAll<Name>` and `fetchAllMaybe<Name>` send one `getMultipleAccounts` request, which takes at most 100 addresses.
+- The `identify` and `parse` functions do not check an instruction's `programAddress`; check it before parsing. An optional account that was left out holds the program address, and a parser returns `undefined` for it.
+- A `parse<Name>Instruction` function does not check the instruction's discriminator. Identify the instruction first, as in the example, or call `parseDynamicBondingCurveInstruction`, which does both.
+- An `emit_cpi!` event is the data of an inner instruction: 8 bytes of Anchor's event tag, then the event's discriminator and fields. Decode it with `get<Name>EventDecoder().decode(data, 8)`.
+- `ConfigParameters`, `LiquidityDistributionConfig`, `LiquidityVestingInfoParams`, `LockedVestingParams`, `MigratedPoolMarketCapFeeSchedulerParams`, `PoolConfig` and `PoolFeeParameters` are the SDK's own types, not the generated types of the same names.
+
+---
+
 ## Partner Functions
 
 ### createConfig
@@ -226,31 +426,31 @@ Creates a new config key that will dictate the behavior of all pools created wit
 **Function**
 
 ```typescript
-createConfig(params: CreateConfigParams): Promise<Transaction>
+createConfig(params: CreateConfigParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreateConfigParams {
-    payer: PublicKey // The wallet paying for the transaction
-    config: PublicKey // The config account address (generated by the partner)
-    feeClaimer: PublicKey // The wallet that will be able to claim the fee
-    leftoverReceiver: PublicKey // The wallet that will receive the bonding curve leftover
-    quoteMint: PublicKey // The quote mint address
-    tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+    payer: TransactionSigner // The wallet paying for the transaction
+    config: TransactionSigner // The config account address (generated by the partner)
+    feeClaimer: Address // The wallet that will be able to claim the fee
+    leftoverReceiver: Address // The wallet that will receive the bonding curve leftover
+    quoteMint: Address // The quote mint address
+    tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
     poolFees: {
         baseFee: {
-            cliffFeeNumerator: BN // Initial fee numerator (base fee)
+            cliffFeeNumerator: bigint // Initial fee numerator (base fee)
             firstFactor: number // feeScheduler: numberOfPeriod, rateLimiter: feeIncrementBps
-            secondFactor: BN // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
-            thirdFactor: BN // feeScheduler: reductionFactor, rateLimiter: referenceAmount
+            secondFactor: bigint // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
+            thirdFactor: bigint // feeScheduler: reductionFactor, rateLimiter: referenceAmount
             baseFeeMode: number // 0: FeeSchedulerLinear, 1: FeeSchedulerExponential. RateLimiter (2) is deprecated for new configs
         }
         dynamicFee: {
             // Optional dynamic fee
             binStep: number // u16 value representing the bin step in bps
-            binStepU128: BN // u128 value for a more accurate bin step
+            binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
             decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
@@ -267,21 +467,21 @@ interface CreateConfigParams {
     partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
     creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
-    migrationQuoteThreshold: BN // The quote threshold for migration
-    sqrtStartPrice: BN // The starting price of the pool
+    migrationQuoteThreshold: bigint // The quote threshold for migration
+    sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
-        // Optional locked vesting (BN (0) for all fields for no vesting)
-        amountPerPeriod: BN // The amount of tokens that will be vested per period
-        cliffDurationFromMigrationTime: BN // The duration of the waiting time before the vesting starts
-        frequency: BN // The frequency of the vesting
-        numberOfPeriod: BN // The number of periods of the vesting
-        cliffUnlockAmount: BN // The amount of tokens that will be unlocked when vesting starts
+        // Optional locked vesting (0n for all fields for no vesting)
+        amountPerPeriod: bigint // The amount of tokens that will be vested per period
+        cliffDurationFromMigrationTime: bigint // The duration of the waiting time before the vesting starts
+        frequency: bigint // The frequency of the vesting
+        numberOfPeriod: bigint // The number of periods of the vesting
+        cliffUnlockAmount: bigint // The amount of tokens that will be unlocked when vesting starts
     }
     migrationFeeOption: number // 0: Fixed 25bps, 1: Fixed 30bps, 2: Fixed 100bps, 3: Fixed 200bps, 4: Fixed 400bps, 5: Fixed 600bps, 6: Customizable (only for DAMM v2)
     tokenSupply: {
         // Optional token supply
-        preMigrationTokenSupply: BN // The token supply before migration
-        postMigrationTokenSupply: BN // The token supply after migration
+        preMigrationTokenSupply: bigint // The token supply before migration
+        postMigrationTokenSupply: bigint // The token supply after migration
     } | null
     creatorTradingFeePercentage: number // The percentage of the trading fee that will be allocated to the creator
     tokenUpdateAuthority: number // 0 - CreatorUpdateAuthority, 1 - Immutable, 2 - PartnerUpdateAuthority, 3 - CreatorUpdateAndMintAuthority, 4 - PartnerUpdateAndMintAuthority. 3 and 4 are rejected unless the config is a transfer-hook config
@@ -296,7 +496,7 @@ interface CreateConfigParams {
         dynamicFee: number // 0: Disabled, 1: Enabled
         poolFeeBps: number // The pool fee in basis points. Minimum 10, Maximum 1000 bps.
     }
-    poolCreationFee: BN // The pool creation fee
+    poolCreationFee: bigint // The pool creation fee
     partnerLiquidityVestingInfo: {
         vestingPercentage: number // The percentage of the liquidity that will be vested
         bpsPerPeriod: number // The basis points per period
@@ -317,43 +517,43 @@ interface CreateConfigParams {
         numberOfPeriod: number // The number of periods
         sqrtPriceStepBps: number // The square root price step in basis points
         schedulerExpirationDuration: number // The scheduler expiration duration in seconds
-        reductionFactor: BN // The reduction factor
+        reductionFactor: bigint // The reduction factor
     }
     enableFirstSwapWithMinFee: boolean // Whether to enable first swap with minimum fee (defaults to false)
     compoundingFeeBps: number // 0 to 10_000 when migratedPoolFee.collectFeeMode = 2 (Compounding). 0 collects the trading fee in the quote token. Otherwise must be 0
-    padding: []
+    padding: ReadonlyUint8Array
     curve: {
         // The curve of the pool
-        sqrtPrice: BN // The square root of the curve point price
-        liquidity: BN // The liquidity of the curve point
+        sqrtPrice: bigint // The square root of the curve point price
+        liquidity: bigint // The liquidity of the curve point
     }[]
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `config`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.createConfig({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
-    feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    leftoverReceiver: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    quoteMint: new PublicKey('So11111111111111111111111111111111111111112'),
+const { instructions } = await client.partner.createConfig({
+    payer: wallet,
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    quoteMint: address('So11111111111111111111111111111111111111112'),
     poolFees: {
         baseFee: {
-            cliffFeeNumerator: new BN('25000000'),
+            cliffFeeNumerator: 25000000n,
             firstFactor: 0,
-            secondFactor: new BN('0'),
-            thirdFactor: new BN('0'),
+            secondFactor: 0n,
+            thirdFactor: 0n,
             baseFeeMode: BaseFeeMode.FeeSchedulerLinear,
         },
         dynamicFee: {
             binStep: 1,
-            binStepU128: new BN('1844674407370955'),
+            binStepU128: 1844674407370955n,
             filterPeriod: 10,
             decayPeriod: 120,
             reductionFactor: 1000,
@@ -366,18 +566,18 @@ const transaction = await client.partner.createConfig({
     migrationOption: 1,
     tokenType: 0,
     tokenDecimal: 9,
-    migrationQuoteThreshold: new BN('1000000000'),
+    migrationQuoteThreshold: 1000000000n,
     partnerLiquidityPercentage: 25,
     creatorLiquidityPercentage: 25,
     partnerPermanentLockedLiquidityPercentage: 25,
     creatorPermanentLockedLiquidityPercentage: 25,
-    sqrtStartPrice: new BN('58333726687135158'),
+    sqrtStartPrice: 58333726687135158n,
     lockedVesting: {
-        amountPerPeriod: new BN('0'),
-        cliffDurationFromMigrationTime: new BN('0'),
-        frequency: new BN('0'),
-        numberOfPeriod: new BN('0'),
-        cliffUnlockAmount: new BN('0'),
+        amountPerPeriod: 0n,
+        cliffDurationFromMigrationTime: 0n,
+        frequency: 0n,
+        numberOfPeriod: 0n,
+        cliffUnlockAmount: 0n,
     },
     migrationFeeOption: 0,
     tokenSupply: null,
@@ -387,7 +587,7 @@ const transaction = await client.partner.createConfig({
         feePercentage: 25,
         creatorFeePercentage: 50,
     },
-    poolCreationFee: new BN(1_000_000_000),
+    poolCreationFee: 1_000_000_000n,
     creatorLiquidityVestingInfo: {
         vestingPercentage: 0,
         bpsPerPeriod: 0,
@@ -407,17 +607,17 @@ const transaction = await client.partner.createConfig({
         numberOfPeriod: 0,
         sqrtPriceStepBps: 0,
         schedulerExpirationDuration: 0,
-        reductionFactor: new BN('0'),
+        reductionFactor: 0n,
     },
-    padding: [],
+    padding: new Uint8Array(2),
     curve: [
         {
-            sqrtPrice: new BN('233334906748540631'),
-            liquidity: new BN('622226417996106429201027821619672729'),
+            sqrtPrice: 233334906748540631n,
+            liquidity: 622226417996106429201027821619672729n,
         },
         {
-            sqrtPrice: new BN('79226673521066979257578248091'),
-            liquidity: new BN('1'),
+            sqrtPrice: 79226673521066979257578248091n,
+            liquidity: 1n,
         },
     ],
     enableFirstSwapWithMinFee: false,
@@ -507,7 +707,7 @@ When creating a new configuration for a dynamic bonding curve, several validatio
 **Token Supply**
 
 - If specified:
-    - Leftover receiver must be a valid non-default PublicKey
+    - Leftover receiver must be a valid non-default address
     - Post-migration supply must not exceed pre-migration supply
     - Pre-migration supply must be sufficient to cover minimum base supply with buffer
     - Post-migration supply must be sufficient to cover minimum base supply without buffer
@@ -559,7 +759,7 @@ Creates a config through `create_config2`. This is the instruction that accepts 
 **Function**
 
 ```typescript
-createConfig2(params: CreateConfig2Params): Promise<Transaction>
+createConfig2(params: CreateConfig2Params): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -580,16 +780,16 @@ Pass `null` or omit the field when the base mint has no transfer fee, including 
 
 **Returns**
 
-- A transaction that can be signed and sent to the network. The `config` account must sign.
+- `{ instructions }`. Signers: `payer`, `config`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.createConfig2({
-    payer: wallet.publicKey,
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
+const { instructions } = await client.partner.createConfig2({
+    payer: wallet,
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
     quoteMint: NATIVE_MINT,
     ...configParameters,
     transferFeeParameters: {
@@ -608,7 +808,7 @@ const transaction = await client.partner.createConfig2({
 - When `transferFeeParameters` is set, or the quote mint has a non-zero transfer fee or a live transfer fee config authority, the config must use a constant token supply (`preMigrationTokenSupply == postMigrationTokenSupply`), no locked vesting, `MigrationFeeOption.Customizable`, and `MigratedCollectFeeMode.Compounding`.
 - New configs are `PoolConfig.version` 1. A legacy config (`version` 0) cannot initialize a pool on a quote mint with a non-zero transfer fee or a live transfer fee config authority. Transfer-hook pool initialization rejects those quote mints at any version.
 - A base or quote transfer fee lowers what DAMM v2 receives at migration. The program keeps the migration price at or below the budget ratio by depositing the side that lost the larger share as is and scaling the other side: quote rounds down, base rounds up. The migrated pool starts with less liquidity. The amount not deposited is added to the protocol migration fee.
-- Swap quotes read the base transfer fee from `config.transferFeeFlag` unless `baseMint` is passed. Flag 1 means the config created a TransferFeeConfig. For a Token-2022 quote mint they throw unless `quoteMint` and `currentEpoch` are passed. `getSwapQuoteTransferFees(connection, config, { baseMint })` fetches the quote mint, the base mint, and the current epoch. See [swapQuote2](#swapquote2).
+- Swap quotes read the base transfer fee from `config.transferFeeFlag` unless `baseMint` is passed. Flag 1 means the config created a TransferFeeConfig. For a Token-2022 quote mint they throw unless `quoteMint` and `currentEpoch` are passed. `getSwapQuoteTransferFees(rpc, config, { baseMint })` fetches the quote mint, the base mint, and the current epoch. See [swapQuote2](#swapquote2).
 
 ---
 
@@ -621,20 +821,20 @@ Creates a Token-2022 transfer-hook config. This is the transfer-hook variant of 
 ```typescript
 createConfigWithTransferHook(
         params: CreateConfigWithTransferHookParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 type CreateConfigWithTransferHookParams = CreateConfigParams & {
-    transferHookProgram: PublicKey // The Token-2022 transfer-hook program for pools created from this config
+    transferHookProgram: Address // The Token-2022 transfer-hook program for pools created from this config
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `config`.
 
 **Example**
 
@@ -642,11 +842,11 @@ type CreateConfigWithTransferHookParams = CreateConfigParams & {
 // curveParams: the BuildCurveParams from the buildCurve example
 const curveConfig = buildCurve(curveParams)
 
-const transaction = await client.partner.createConfigWithTransferHook({
-    payer: wallet.publicKey,
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
+const { instructions } = await client.partner.createConfigWithTransferHook({
+    payer: wallet,
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
     quoteMint: NATIVE_MINT,
     transferHookProgram: transferHookProgramId,
     ...curveConfig,
@@ -664,38 +864,38 @@ const transaction = await client.partner.createConfigWithTransferHook({
 
 ### createConfigAndPool
 
-Creates a config key and a token pool in a single transaction. The transaction exceeds the 1232-byte limit once the curve has 8 or more points, which includes every `buildCurveWithLiquidityWeights` result (16 points). For those curves use [createConfigAndPoolWithFirstBuy](#createconfigandpoolwithfirstbuy), which returns the config and pool transactions separately.
+Creates a config key and a token pool in a single transaction. The transaction exceeds the 1232-byte limit once the curve has 8 or more points, which includes every `buildCurveWithLiquidityWeights` result (16 points). For those curves use [createConfigAndPoolWithFirstBuy](#createconfigandpoolwithfirstbuy), which returns the config and pool instructions separately.
 
 **Function**
 
 ```typescript
 createConfigAndPool(
         params: CreateConfigAndPoolParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreateConfigAndPoolParams {
-    payer: PublicKey // The wallet paying for the transaction
-    config: PublicKey // The config account address (generated by the partner)
-    feeClaimer: PublicKey // The wallet that will be able to claim the fee
-    leftoverReceiver: PublicKey // The wallet that will receive the bonding curve leftover
-    quoteMint: PublicKey // The quote mint address
-    tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+    payer: TransactionSigner // The wallet paying for the transaction
+    config: TransactionSigner // The config account address (generated by the partner)
+    feeClaimer: Address // The wallet that will be able to claim the fee
+    leftoverReceiver: Address // The wallet that will receive the bonding curve leftover
+    quoteMint: Address // The quote mint address
+    tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
     poolFees: {
         baseFee: {
-            cliffFeeNumerator: BN // Initial fee numerator (base fee)
+            cliffFeeNumerator: bigint // Initial fee numerator (base fee)
             firstFactor: number // feeScheduler: numberOfPeriod, rateLimiter: feeIncrementBps
-            secondFactor: BN // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
-            thirdFactor: BN // feeScheduler: reductionFactor, rateLimiter: referenceAmount
+            secondFactor: bigint // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
+            thirdFactor: bigint // feeScheduler: reductionFactor, rateLimiter: referenceAmount
             baseFeeMode: number // 0: FeeSchedulerLinear, 1: FeeSchedulerExponential. RateLimiter (2) is deprecated for new configs
         }
         dynamicFee: {
             // Optional dynamic fee
             binStep: number // u16 value representing the bin step in bps
-            binStepU128: BN // u128 value for a more accurate bin step
+            binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
             decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
@@ -712,21 +912,21 @@ interface CreateConfigAndPoolParams {
     partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
     creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
-    migrationQuoteThreshold: BN // The quote threshold for migration
-    sqrtStartPrice: BN // The starting price of the pool
+    migrationQuoteThreshold: bigint // The quote threshold for migration
+    sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
-        // Optional locked vesting (BN (0) for all fields for no vesting)
-        amountPerPeriod: BN // The amount of tokens that will be vested per period
-        cliffDurationFromMigrationTime: BN // The duration of the waiting time before the vesting starts
-        frequency: BN // The frequency of the vesting
-        numberOfPeriod: BN // The number of periods of the vesting
-        cliffUnlockAmount: BN // The amount of tokens that will be unlocked when vesting starts
+        // Optional locked vesting (0n for all fields for no vesting)
+        amountPerPeriod: bigint // The amount of tokens that will be vested per period
+        cliffDurationFromMigrationTime: bigint // The duration of the waiting time before the vesting starts
+        frequency: bigint // The frequency of the vesting
+        numberOfPeriod: bigint // The number of periods of the vesting
+        cliffUnlockAmount: bigint // The amount of tokens that will be unlocked when vesting starts
     }
     migrationFeeOption: number // 0: Fixed 25bps, 1: Fixed 30bps, 2: Fixed 100bps, 3: Fixed 200bps, 4: Fixed 400bps, 5: Fixed 600bps, 6: Customizable (only for DAMM v2)
     tokenSupply: {
         // Optional token supply
-        preMigrationTokenSupply: BN // The token supply before migration
-        postMigrationTokenSupply: BN // The token supply after migration
+        preMigrationTokenSupply: bigint // The token supply before migration
+        postMigrationTokenSupply: bigint // The token supply after migration
     } | null
     creatorTradingFeePercentage: number // The percentage of the trading fee that will be allocated to the creator
     transferFeeParameters?: TransferFeeParameters | null // The base mint transfer fee, see createConfig2. Omitting it is the same as null
@@ -748,11 +948,11 @@ interface CreateConfigAndPoolParams {
         numberOfPeriod: number // The number of periods
         sqrtPriceStepBps: number // The square root price step in basis points
         schedulerExpirationDuration: number // The scheduler expiration duration in seconds
-        reductionFactor: BN // The reduction factor
+        reductionFactor: bigint // The reduction factor
     }
     enableFirstSwapWithMinFee: boolean // Whether to enable first swap with minimum fee (defaults to false)
     compoundingFeeBps: number // 0 to 10_000 when migratedPoolFee.collectFeeMode = 2 (Compounding). 0 collects the trading fee in the quote token. Otherwise must be 0
-    poolCreationFee: BN // The pool creation fee
+    poolCreationFee: bigint // The pool creation fee
     partnerLiquidityVestingInfo: {
         vestingPercentage: number // The percentage of the liquidity that will be vested
         bpsPerPeriod: number // The basis points per period
@@ -767,46 +967,46 @@ interface CreateConfigAndPoolParams {
         cliffDurationFromMigrationTime: number // The duration of the waiting time before the vesting starts
         frequency: number // The frequency of the vesting
     }
-    padding: []
+    padding: ReadonlyUint8Array
     curve: {
         // The curve of the pool
-        sqrtPrice: BN // The square root of the curve point price
-        liquidity: BN // The liquidity of the curve point
+        sqrtPrice: bigint // The square root of the curve point price
+        liquidity: bigint // The liquidity of the curve point
     }[]
     preCreatePoolParam: {
-        baseMint: PublicKey // The base mint address (generated by you)
+        baseMint: TransactionSigner // The base mint address (generated by you)
         name: string // The name of the pool
         symbol: string // The symbol of the pool
         uri: string // The uri of the pool
-        poolCreator: PublicKey // The pool creator of the transaction
+        poolCreator: TransactionSigner // The pool creator of the transaction
     }
 }
 ```
 
 **Returns**
 
-- A transaction that requires signatures from the payer, the config keypair, the baseMint keypair, and the poolCreator before being submitted to the network.
+- `{ instructions }`. Signers: `payer`, `config`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.createConfigAndPool({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
-    feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    leftoverReceiver: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    quoteMint: new PublicKey('So11111111111111111111111111111111111111112'),
+const { instructions } = await client.partner.createConfigAndPool({
+    payer: wallet,
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    quoteMint: address('So11111111111111111111111111111111111111112'),
     poolFees: {
         baseFee: {
-            cliffFeeNumerator: new BN('25000000'),
+            cliffFeeNumerator: 25000000n,
             firstFactor: 0,
-            secondFactor: new BN('0'),
-            thirdFactor: new BN('0'),
+            secondFactor: 0n,
+            thirdFactor: 0n,
             baseFeeMode: BaseFeeMode.FeeSchedulerLinear,
         },
         dynamicFee: {
             binStep: 1,
-            binStepU128: new BN('1844674407370955'),
+            binStepU128: 1844674407370955n,
             filterPeriod: 10,
             decayPeriod: 120,
             reductionFactor: 1000,
@@ -819,18 +1019,18 @@ const transaction = await client.partner.createConfigAndPool({
     migrationOption: 1,
     tokenType: 0,
     tokenDecimal: 9,
-    migrationQuoteThreshold: new BN('1000000000'),
+    migrationQuoteThreshold: 1000000000n,
     partnerLiquidityPercentage: 25,
     creatorLiquidityPercentage: 25,
     partnerPermanentLockedLiquidityPercentage: 25,
     creatorPermanentLockedLiquidityPercentage: 25,
-    sqrtStartPrice: new BN('58333726687135158'),
+    sqrtStartPrice: 58333726687135158n,
     lockedVesting: {
-        amountPerPeriod: new BN('0'),
-        cliffDurationFromMigrationTime: new BN('0'),
-        frequency: new BN('0'),
-        numberOfPeriod: new BN('0'),
-        cliffUnlockAmount: new BN('0'),
+        amountPerPeriod: 0n,
+        cliffDurationFromMigrationTime: 0n,
+        frequency: 0n,
+        numberOfPeriod: 0n,
+        cliffUnlockAmount: 0n,
     },
     migrationFeeOption: 0,
     tokenSupply: null,
@@ -840,7 +1040,7 @@ const transaction = await client.partner.createConfigAndPool({
         feePercentage: 25,
         creatorFeePercentage: 50,
     },
-    poolCreationFee: new BN(1_000_000_000),
+    poolCreationFee: 1_000_000_000n,
     creatorLiquidityVestingInfo: {
         vestingPercentage: 0,
         bpsPerPeriod: 0,
@@ -860,17 +1060,17 @@ const transaction = await client.partner.createConfigAndPool({
         numberOfPeriod: 0,
         sqrtPriceStepBps: 0,
         schedulerExpirationDuration: 0,
-        reductionFactor: new BN('0'),
+        reductionFactor: 0n,
     },
-    padding: [],
+    padding: new Uint8Array(2),
     curve: [
         {
-            sqrtPrice: new BN('233334906748540631'),
-            liquidity: new BN('622226417996106429201027821619672729'),
+            sqrtPrice: 233334906748540631n,
+            liquidity: 622226417996106429201027821619672729n,
         },
         {
-            sqrtPrice: new BN('79226673521066979257578248091'),
-            liquidity: new BN('1'),
+            sqrtPrice: 79226673521066979257578248091n,
+            liquidity: 1n,
         },
     ],
     enableFirstSwapWithMinFee: false,
@@ -881,11 +1081,11 @@ const transaction = await client.partner.createConfigAndPool({
         collectFeeMode: 0,
     },
     preCreatePoolParam: {
-        baseMint: new PublicKey('0987654321zyxwvutsrqponmlkjihgfedcba'),
+        baseMint: baseMintKeypair,
         name: 'Meteora',
         symbol: 'MET',
         uri: 'https://launch.meteora.ag/icons/logo.svg',
-        poolCreator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+        poolCreator: wallet,
     },
 })
 ```
@@ -899,14 +1099,14 @@ const transaction = await client.partner.createConfigAndPool({
 
 ### createConfigAndPoolWithTransferHook
 
-Creates a transfer-hook config and initializes a Token-2022 transfer-hook pool in a single transaction. The transaction exceeds the 1232-byte limit once the curve has 8 or more points, which includes every `buildCurveWithLiquidityWeights` result (16 points). For those curves use [createConfigAndPoolWithFirstBuyWithTransferHook](#createconfigandpoolwithfirstbuywithtransferhook), which returns the config and pool transactions separately.
+Creates a transfer-hook config and initializes a Token-2022 transfer-hook pool in a single transaction. The transaction exceeds the 1232-byte limit once the curve has 8 or more points, which includes every `buildCurveWithLiquidityWeights` result (16 points). For those curves use [createConfigAndPoolWithFirstBuyWithTransferHook](#createconfigandpoolwithfirstbuywithtransferhook), which returns the config and pool instructions separately.
 
 **Function**
 
 ```typescript
 createConfigAndPoolWithTransferHook(
         params: CreateConfigAndPoolWithTransferHookParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -915,18 +1115,18 @@ createConfigAndPoolWithTransferHook(
 type CreateConfigAndPoolWithTransferHookParams =
     CreateConfigWithTransferHookParams & {
         preCreatePoolParam: {
-            baseMint: PublicKey // The base mint address (generated by you)
+            baseMint: TransactionSigner // The base mint address (generated by you)
             name: string // The name of the pool
             symbol: string // The symbol of the pool
             uri: string // The URI of the pool
-            poolCreator: PublicKey // The pool creator of the transaction
+            poolCreator: TransactionSigner // The pool creator of the transaction
         }
     }
 ```
 
 **Returns**
 
-- A transaction that requires signatures from the payer, the config keypair, the baseMint keypair, and the poolCreator before being submitted to the network.
+- `{ instructions }`. Signers: `payer`, `config`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`.
 
 **Example**
 
@@ -934,22 +1134,23 @@ type CreateConfigAndPoolWithTransferHookParams =
 // curveParams: the BuildCurveParams from the buildCurve example
 const curveConfig = buildCurve(curveParams)
 
-const transaction = await client.partner.createConfigAndPoolWithTransferHook({
-    payer: wallet.publicKey,
-    config: configKeypair.publicKey,
-    feeClaimer: partner.publicKey,
-    leftoverReceiver: partner.publicKey,
-    quoteMint: NATIVE_MINT,
-    transferHookProgram: transferHookProgramId,
-    ...curveConfig,
-    preCreatePoolParam: {
-        baseMint: baseMintKeypair.publicKey,
-        name: 'Meteora',
-        symbol: 'MET',
-        uri: 'https://launch.meteora.ag/icons/logo.svg',
-        poolCreator: poolCreator.publicKey,
-    },
-})
+const { instructions } =
+    await client.partner.createConfigAndPoolWithTransferHook({
+        payer: wallet,
+        config: configKeypair,
+        feeClaimer: partner.address,
+        leftoverReceiver: partner.address,
+        quoteMint: NATIVE_MINT,
+        transferHookProgram: transferHookProgramId,
+        ...curveConfig,
+        preCreatePoolParam: {
+            baseMint: baseMintKeypair,
+            name: 'Meteora',
+            symbol: 'MET',
+            uri: 'https://launch.meteora.ag/icons/logo.svg',
+            poolCreator: poolCreator,
+        },
+    })
 ```
 
 **Notes**
@@ -970,8 +1171,8 @@ Creates a config key and a token pool and buys the token immediately.
 createConfigAndPoolWithFirstBuy(
         params: CreateConfigAndPoolWithFirstBuyParams
     ): Promise<{
-        createConfigTx: Transaction
-        createPoolWithFirstBuyTx: Transaction
+        createConfigInstructions: Instruction[]
+        createPoolWithFirstBuyInstructions: Instruction[]
     }>
 ```
 
@@ -979,24 +1180,24 @@ createConfigAndPoolWithFirstBuy(
 
 ```typescript
 interface CreateConfigAndPoolWithFirstBuyParams {
-    payer: PublicKey // The wallet paying for the transaction
-    config: PublicKey // The config account address (generated by the partner)
-    feeClaimer: PublicKey // The wallet that will be able to claim the fee
-    leftoverReceiver: PublicKey // The wallet that will receive the bonding curve leftover
-    quoteMint: PublicKey // The quote mint address
-    tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+    payer: TransactionSigner // The wallet paying for the transaction
+    config: TransactionSigner // The config account address (generated by the partner)
+    feeClaimer: Address // The wallet that will be able to claim the fee
+    leftoverReceiver: Address // The wallet that will receive the bonding curve leftover
+    quoteMint: Address // The quote mint address
+    tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
     poolFees: {
         baseFee: {
-            cliffFeeNumerator: BN // Initial fee numerator (base fee)
+            cliffFeeNumerator: bigint // Initial fee numerator (base fee)
             firstFactor: number // feeScheduler: numberOfPeriod, rateLimiter: feeIncrementBps
-            secondFactor: BN // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
-            thirdFactor: BN // feeScheduler: reductionFactor, rateLimiter: referenceAmount
+            secondFactor: bigint // feeScheduler: periodFrequency, rateLimiter: maxLimiterDuration
+            thirdFactor: bigint // feeScheduler: reductionFactor, rateLimiter: referenceAmount
             baseFeeMode: number // 0: FeeSchedulerLinear, 1: FeeSchedulerExponential. RateLimiter (2) is deprecated for new configs
         }
         dynamicFee: {
             // Optional dynamic fee
             binStep: number // u16 value representing the bin step in bps
-            binStepU128: BN // u128 value for a more accurate bin step
+            binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
             decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
@@ -1013,21 +1214,21 @@ interface CreateConfigAndPoolWithFirstBuyParams {
     partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
     creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
-    migrationQuoteThreshold: BN // The quote threshold for migration
-    sqrtStartPrice: BN // The starting price of the pool
+    migrationQuoteThreshold: bigint // The quote threshold for migration
+    sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
-        // Optional locked vesting (BN (0) for all fields for no vesting)
-        amountPerPeriod: BN // The amount of tokens that will be vested per period
-        cliffDurationFromMigrationTime: BN // The duration of the waiting time before the vesting starts
-        frequency: BN // The frequency of the vesting
-        numberOfPeriod: BN // The number of periods of the vesting
-        cliffUnlockAmount: BN // The amount of tokens that will be unlocked when vesting starts
+        // Optional locked vesting (0n for all fields for no vesting)
+        amountPerPeriod: bigint // The amount of tokens that will be vested per period
+        cliffDurationFromMigrationTime: bigint // The duration of the waiting time before the vesting starts
+        frequency: bigint // The frequency of the vesting
+        numberOfPeriod: bigint // The number of periods of the vesting
+        cliffUnlockAmount: bigint // The amount of tokens that will be unlocked when vesting starts
     }
     migrationFeeOption: number // 0: Fixed 25bps, 1: Fixed 30bps, 2: Fixed 100bps, 3: Fixed 200bps, 4: Fixed 400bps, 5: Fixed 600bps, 6: Customizable (only for DAMM v2)
     tokenSupply: {
         // Optional token supply
-        preMigrationTokenSupply: BN // The token supply before migration
-        postMigrationTokenSupply: BN // The token supply after migration
+        preMigrationTokenSupply: bigint // The token supply before migration
+        postMigrationTokenSupply: bigint // The token supply after migration
     } | null
     creatorTradingFeePercentage: number // The percentage of the trading fee that will be allocated to the creator
     transferFeeParameters?: TransferFeeParameters | null // The base mint transfer fee, see createConfig2. Omitting it is the same as null
@@ -1049,11 +1250,11 @@ interface CreateConfigAndPoolWithFirstBuyParams {
         numberOfPeriod: number // The number of periods
         sqrtPriceStepBps: number // The square root price step in basis points
         schedulerExpirationDuration: number // The scheduler expiration duration in seconds
-        reductionFactor: BN // The reduction factor
+        reductionFactor: bigint // The reduction factor
     }
     enableFirstSwapWithMinFee: boolean // Whether to enable first swap with minimum fee (defaults to false)
     compoundingFeeBps: number // 0 to 10_000 when migratedPoolFee.collectFeeMode = 2 (Compounding). 0 collects the trading fee in the quote token. Otherwise must be 0
-    poolCreationFee: BN // The pool creation fee
+    poolCreationFee: bigint // The pool creation fee
     partnerLiquidityVestingInfo: {
         vestingPercentage: number // The percentage of the liquidity that will be vested
         bpsPerPeriod: number // The basis points per period
@@ -1068,62 +1269,60 @@ interface CreateConfigAndPoolWithFirstBuyParams {
         cliffDurationFromMigrationTime: number // The duration of the waiting time before the vesting starts
         frequency: number // The frequency of the vesting
     }
-    padding: []
+    padding: ReadonlyUint8Array
     curve: {
         // The curve of the pool
-        sqrtPrice: BN // The square root of the curve point price
-        liquidity: BN // The liquidity of the curve point
+        sqrtPrice: bigint // The square root of the curve point price
+        liquidity: bigint // The liquidity of the curve point
     }[]
     preCreatePoolParam: {
-        baseMint: PublicKey // The base mint address (generated by you)
+        baseMint: TransactionSigner // The base mint address (generated by you)
         name: string // The name of the pool
         symbol: string // The symbol of the pool
         uri: string // The uri of the pool
-        poolCreator: PublicKey // The pool creator of the transaction
+        poolCreator: TransactionSigner // The pool creator of the transaction
     }
     firstBuyParam?: {
         // Optional first buy param
-        buyer: PublicKey // The buyer of the transaction
-        receiver?: PublicKey // Optional: The receiver of the transaction
-        buyAmount: BN // The amount of tokens to buy
-        minimumAmountOut: BN // The minimum amount of tokens to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        buyer: TransactionSigner // The buyer of the transaction
+        receiver?: Address // Optional: The receiver of the transaction
+        buyAmount: bigint // The amount of tokens to buy
+        minimumAmountOut: bigint // The minimum amount of tokens to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
     }
 }
 ```
 
 **Returns**
 
-An object of transactions containing:
+An object of instructions containing:
 
-- `createConfigTx`: the config creation transaction.
-- `createPoolWithFirstBuyTx`: the pool creation transaction, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`.
+- `createConfigInstructions`: the config creation instructions. Signers: `payer`, `config`.
+- `createPoolWithFirstBuyInstructions`: the pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when the first buy is included.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
-const { createConfigTx, createPoolWithFirstBuyTx } =
+const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
     await client.partner.createConfigAndPoolWithFirstBuy({
-        payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-        config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
-        feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-        leftoverReceiver: new PublicKey(
-            'boss1234567890abcdefghijklmnopqrstuvwxyz'
-        ),
-        quoteMint: new PublicKey('So11111111111111111111111111111111111111112'),
+        payer: wallet,
+        config: configKeypair,
+        feeClaimer: wallet.address,
+        leftoverReceiver: wallet.address,
+        quoteMint: address('So11111111111111111111111111111111111111112'),
         poolFees: {
             baseFee: {
-                cliffFeeNumerator: new BN('25000000'),
+                cliffFeeNumerator: 25000000n,
                 firstFactor: 0,
-                secondFactor: new BN('0'),
-                thirdFactor: new BN('0'),
+                secondFactor: 0n,
+                thirdFactor: 0n,
                 baseFeeMode: BaseFeeMode.FeeSchedulerLinear,
             },
             dynamicFee: {
                 binStep: 1,
-                binStepU128: new BN('1844674407370955'),
+                binStepU128: 1844674407370955n,
                 filterPeriod: 10,
                 decayPeriod: 120,
                 reductionFactor: 1000,
@@ -1136,18 +1335,18 @@ const { createConfigTx, createPoolWithFirstBuyTx } =
         migrationOption: 1,
         tokenType: 0,
         tokenDecimal: 9,
-        migrationQuoteThreshold: new BN('1000000000'),
+        migrationQuoteThreshold: 1000000000n,
         partnerLiquidityPercentage: 25,
         creatorLiquidityPercentage: 25,
         partnerPermanentLockedLiquidityPercentage: 25,
         creatorPermanentLockedLiquidityPercentage: 25,
-        sqrtStartPrice: new BN('58333726687135158'),
+        sqrtStartPrice: 58333726687135158n,
         lockedVesting: {
-            amountPerPeriod: new BN('0'),
-            cliffDurationFromMigrationTime: new BN('0'),
-            frequency: new BN('0'),
-            numberOfPeriod: new BN('0'),
-            cliffUnlockAmount: new BN('0'),
+            amountPerPeriod: 0n,
+            cliffDurationFromMigrationTime: 0n,
+            frequency: 0n,
+            numberOfPeriod: 0n,
+            cliffUnlockAmount: 0n,
         },
         migrationFeeOption: 0,
         tokenSupply: null,
@@ -1157,7 +1356,7 @@ const { createConfigTx, createPoolWithFirstBuyTx } =
             feePercentage: 25,
             creatorFeePercentage: 50,
         },
-        poolCreationFee: new BN(1_000_000_000),
+        poolCreationFee: 1_000_000_000n,
         creatorLiquidityVestingInfo: {
             vestingPercentage: 0,
             bpsPerPeriod: 0,
@@ -1177,17 +1376,17 @@ const { createConfigTx, createPoolWithFirstBuyTx } =
             numberOfPeriod: 0,
             sqrtPriceStepBps: 0,
             schedulerExpirationDuration: 0,
-            reductionFactor: new BN('0'),
+            reductionFactor: 0n,
         },
-        padding: [],
+        padding: new Uint8Array(2),
         curve: [
             {
-                sqrtPrice: new BN('233334906748540631'),
-                liquidity: new BN('622226417996106429201027821619672729'),
+                sqrtPrice: 233334906748540631n,
+                liquidity: 622226417996106429201027821619672729n,
             },
             {
-                sqrtPrice: new BN('79226673521066979257578248091'),
-                liquidity: new BN('1'),
+                sqrtPrice: 79226673521066979257578248091n,
+                liquidity: 1n,
             },
         ],
         enableFirstSwapWithMinFee: false,
@@ -1198,18 +1397,16 @@ const { createConfigTx, createPoolWithFirstBuyTx } =
             collectFeeMode: 0,
         },
         preCreatePoolParam: {
-            baseMint: new PublicKey('0987654321zyxwvutsrqponmlkjihgfedcba'),
+            baseMint: baseMintKeypair,
             name: 'Meteora',
             symbol: 'MET',
             uri: 'https://launch.meteora.ag/icons/logo.svg',
-            poolCreator: new PublicKey(
-                'boss1234567890abcdefghijklmnopqrstuvwxyz'
-            ),
+            poolCreator: wallet,
         },
         firstBuyParam: {
-            buyer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+            buyer: wallet,
             buyAmount: amountIn,
-            minimumAmountOut: new BN(1),
+            minimumAmountOut: 1n,
             referralTokenAccount: null,
         },
     })
@@ -1217,16 +1414,16 @@ const { createConfigTx, createPoolWithFirstBuyTx } =
 
 **Notes**
 
-- The `createConfigTx` requires the payer and config to sign the transaction.
-- The `createPoolWithFirstBuyTx` requires the payer, poolCreator, and baseMint to sign the transaction. If `firstBuyParam` is provided, it also requires buyer/payer signatures for the appended first-buy instructions.
-- If the `firstBuyParam` is not provided, `createPoolWithFirstBuyTx` includes only pool-creation instructions.
+- The `createConfigInstructions` require the payer and config to sign the transaction.
+- The `createPoolWithFirstBuyInstructions` require the payer, poolCreator, and baseMint to sign the transaction. If `firstBuyParam` is provided with `buyAmount > 0`, it also requires buyer/payer signatures for the appended first-buy instructions.
+- If the `firstBuyParam` is not provided, `createPoolWithFirstBuyInstructions` includes only pool-creation instructions.
 - The `receiver` parameter is an optional account. If provided, the token will be sent to the receiver address.
 
 ---
 
 ### createConfigAndPoolWithFirstBuyWithTransferHook
 
-Creates a transfer-hook config and returns a pool creation transaction that can include an initial transfer-hook buy.
+Creates a transfer-hook config and returns pool creation instructions that can include an initial transfer-hook buy.
 
 **Function**
 
@@ -1234,8 +1431,8 @@ Creates a transfer-hook config and returns a pool creation transaction that can 
 createConfigAndPoolWithFirstBuyWithTransferHook(
         params: CreateConfigAndPoolWithFirstBuyWithTransferHookParams
     ): Promise<{
-        createConfigTx: Transaction
-        createPoolWithFirstBuyTx: Transaction
+        createConfigInstructions: Instruction[]
+        createPoolWithFirstBuyInstructions: Instruction[]
     }>
 ```
 
@@ -1245,11 +1442,11 @@ createConfigAndPoolWithFirstBuyWithTransferHook(
 type CreateConfigAndPoolWithFirstBuyWithTransferHookParams =
     CreateConfigAndPoolWithTransferHookParams & {
         firstBuyParam?: {
-            buyer: PublicKey // The buyer of the transaction
-            receiver?: PublicKey // Optional receiver of the bought tokens
-            buyAmount: BN // The quote token amount to spend
-            minimumAmountOut: BN // The minimum base token amount to receive
-            referralTokenAccount: PublicKey | null // The referral token account (optional)
+            buyer: TransactionSigner // The buyer of the transaction
+            receiver?: Address // Optional receiver of the bought tokens
+            buyAmount: bigint // The quote token amount to spend
+            minimumAmountOut: bigint // The minimum base token amount to receive
+            referralTokenAccount: Address | null // The referral token account (optional)
             transferHookAccountsInfo: TransferHookAccountsInfo // The slice info for transferHookAccounts
             transferHookAccounts: AccountMeta[] // The transfer-hook remaining accounts for the base mint
         }
@@ -1258,39 +1455,39 @@ type CreateConfigAndPoolWithFirstBuyWithTransferHookParams =
 
 **Returns**
 
-An object of transactions containing:
+An object of instructions containing:
 
-- `createConfigTx`: the transfer-hook config creation transaction.
-- `createPoolWithFirstBuyTx`: the transfer-hook pool creation transaction, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`.
+- `createConfigInstructions`: the transfer-hook config creation instructions. Signers: `payer`, `config`.
+- `createPoolWithFirstBuyInstructions`: the transfer-hook pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `preCreatePoolParam.baseMint`, `preCreatePoolParam.poolCreator`, and `firstBuyParam.buyer` when the first buy is included.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 // curveParams: the BuildCurveParams from the buildCurve example
 const curveConfig = buildCurve(curveParams)
 
-const { createConfigTx, createPoolWithFirstBuyTx } =
+const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
     await client.partner.createConfigAndPoolWithFirstBuyWithTransferHook({
-        payer: wallet.publicKey,
-        config: configKeypair.publicKey,
-        feeClaimer: partner.publicKey,
-        leftoverReceiver: partner.publicKey,
+        payer: wallet,
+        config: configKeypair,
+        feeClaimer: partner.address,
+        leftoverReceiver: partner.address,
         quoteMint: NATIVE_MINT,
         transferHookProgram: transferHookProgramId,
         ...curveConfig,
         preCreatePoolParam: {
-            baseMint: baseMintKeypair.publicKey,
+            baseMint: baseMintKeypair,
             name: 'Meteora',
             symbol: 'MET',
             uri: 'https://launch.meteora.ag/icons/logo.svg',
-            poolCreator: poolCreator.publicKey,
+            poolCreator: poolCreator,
         },
         firstBuyParam: {
-            buyer: wallet.publicKey,
+            buyer: wallet,
             buyAmount: amountIn,
-            minimumAmountOut: new BN(1),
+            minimumAmountOut: 1n,
             referralTokenAccount: null,
             // the hook's accounts for baseMint, as AccountMeta[]
             transferHookAccounts,
@@ -1323,7 +1520,7 @@ Creates a new partner metadata account. This partner metadata will be tagged to 
 ```typescript
 createPartnerMetadata(
         params: CreatePartnerMetadataParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -1333,24 +1530,24 @@ interface CreatePartnerMetadataParams {
     name: string // The name of the partner
     website: string // The website of the partner
     logo: string // The logo of the partner
-    feeClaimer: PublicKey // The wallet that will be able to claim the fee
-    payer: PublicKey // The wallet that will pay for the transaction
+    feeClaimer: TransactionSigner // The wallet that will be able to claim the fee
+    payer: TransactionSigner // The wallet that will pay for the transaction
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.createPartnerMetadata({
+const { instructions } = await client.partner.createPartnerMetadata({
     name: 'Meteora',
     website: 'https://meteora.ag',
     logo: 'https://launch.meteora.ag',
-    feeClaimer: wallet.publicKey,
-    payer: wallet.publicKey,
+    feeClaimer: wallet,
+    payer: wallet,
 })
 ```
 
@@ -1365,36 +1562,36 @@ Claims the trading fee for the partner. A partner is the `feeClaimer` in the con
 ```typescript
 claimPartnerTradingFee(
         params: ClaimPartnerTradingFeeParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimPartnerTradingFeeParams {
-    pool: PublicKey // The pool address
-    feeClaimer: PublicKey // The wallet that will claim the fee
-    payer: PublicKey // The wallet that will pay for the transaction
-    maxBaseAmount: BN // The maximum base amount to claim (use 0 to not claim base tokens)
-    maxQuoteAmount: BN // The maximum quote amount to claim (use 0 to not claim quote tokens)
-    receiver?: PublicKey // The wallet that will receive the tokens. Defaults to feeClaimer
+    pool: Address // The pool address
+    feeClaimer: TransactionSigner // The wallet that will claim the fee
+    payer: TransactionSigner // The wallet that will pay for the transaction
+    maxBaseAmount: bigint // The maximum base amount to claim (use 0 to not claim base tokens)
+    maxQuoteAmount: bigint // The maximum quote amount to claim (use 0 to not claim quote tokens)
+    receiver?: Address // The wallet that will receive the tokens. Defaults to feeClaimer
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.claimPartnerTradingFee({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    payer: new PublicKey('payer1234567890abcdefghijklmnopqrstuvwxyz'),
-    maxBaseAmount: new BN(1000000),
-    maxQuoteAmount: new BN(1000000),
-    receiver: new PublicKey('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.partner.claimPartnerTradingFee({
+    pool: address('abcdefghijklmnopqrstuvwxyz1234567890'),
+    feeClaimer: wallet,
+    payer,
+    maxBaseAmount: 1000000n,
+    maxQuoteAmount: 1000000n,
+    receiver: address('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
 })
 ```
 
@@ -1416,36 +1613,36 @@ Claims the trading fee for the partner. A partner is the `feeClaimer` in the con
 ```typescript
 claimPartnerTradingFeeToReceiver(
         params: ClaimPartnerTradingFeeToReceiverParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimPartnerTradingFeeToReceiverParams {
-    pool: PublicKey // The pool address
-    feeClaimer: PublicKey // The wallet that will claim the fee
-    payer: PublicKey // The wallet that will pay for the transaction
-    maxBaseAmount: BN // The maximum base amount to claim (use 0 to not claim base tokens)
-    maxQuoteAmount: BN // The maximum quote amount to claim (use 0 to not claim quote tokens)
-    receiver: PublicKey // The wallet that will receive the tokens
+    pool: Address // The pool address
+    feeClaimer: TransactionSigner // The wallet that will claim the fee
+    payer: TransactionSigner // The wallet that will pay for the transaction
+    maxBaseAmount: bigint // The maximum base amount to claim (use 0 to not claim base tokens)
+    maxQuoteAmount: bigint // The maximum quote amount to claim (use 0 to not claim quote tokens)
+    receiver: Address // The wallet that will receive the tokens
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.claimPartnerTradingFeeToReceiver({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    payer: new PublicKey('payer1234567890abcdefghijklmnopqrstuvwxyz'),
-    maxBaseAmount: new BN(1000000),
-    maxQuoteAmount: new BN(1000000),
-    receiver: new PublicKey('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.partner.claimPartnerTradingFeeToReceiver({
+    pool: address('abcdefghijklmnopqrstuvwxyz1234567890'),
+    feeClaimer: wallet,
+    payer,
+    maxBaseAmount: 1000000n,
+    maxQuoteAmount: 1000000n,
+    receiver: address('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
 })
 ```
 
@@ -1468,36 +1665,36 @@ Claims partner trading fees from a transfer-hook pool. This is the transfer-hook
 ```typescript
 claimPartnerTradingFee2(
         params: ClaimPartnerTradingFeeToReceiverParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimPartnerTradingFeeToReceiverParams {
-    pool: PublicKey // The pool address
-    feeClaimer: PublicKey // The partner fee claimer
-    payer: PublicKey // The wallet that will pay for the transaction
-    maxBaseAmount: BN // The maximum base amount to claim (use 0 to not claim base tokens)
-    maxQuoteAmount: BN // The maximum quote amount to claim (use 0 to not claim quote tokens)
-    receiver: PublicKey // The wallet that will receive the tokens
+    pool: Address // The pool address
+    feeClaimer: TransactionSigner // The partner fee claimer
+    payer: TransactionSigner // The wallet that will pay for the transaction
+    maxBaseAmount: bigint // The maximum base amount to claim (use 0 to not claim base tokens)
+    maxQuoteAmount: bigint // The maximum quote amount to claim (use 0 to not claim quote tokens)
+    receiver: Address // The wallet that will receive the tokens
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.claimPartnerTradingFee2({
+const { instructions } = await client.partner.claimPartnerTradingFee2({
     pool: poolAddress,
-    feeClaimer: partner.publicKey,
-    payer: payer.publicKey,
-    maxBaseAmount: new BN(1000000),
-    maxQuoteAmount: new BN(1000000),
-    receiver: receiver.publicKey,
+    feeClaimer: partner,
+    payer,
+    maxBaseAmount: 1000000n,
+    maxQuoteAmount: 1000000n,
+    receiver: receiver.address,
 })
 ```
 
@@ -1519,28 +1716,28 @@ Withdraws the partner's surplus from the pool.
 ```typescript
 partnerWithdrawSurplus(
         params: PartnerWithdrawSurplusParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface PartnerWithdrawSurplusParams {
-    feeClaimer: PublicKey // The wallet that will claim the fee
-    pool: PublicKey // The pool address
+    feeClaimer: TransactionSigner // The wallet that will claim the fee
+    pool: Address // The pool address
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.partnerWithdrawSurplus({
-    feeClaimer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
+const { instructions } = await client.partner.partnerWithdrawSurplus({
+    feeClaimer: wallet,
+    pool: address('abcdefghijklmnopqrstuvwxyz1234567890'),
 })
 ```
 
@@ -1559,28 +1756,28 @@ Withdraws the partner's migration fee from the pool.
 ```typescript
 partnerWithdrawMigrationFee(
         params: WithdrawMigrationFeeParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface WithdrawMigrationFeeParams {
-    pool: PublicKey // The pool address
-    sender: PublicKey // The wallet that will claim the fee
+    pool: Address // The pool address
+    sender: TransactionSigner // The wallet that will claim the fee
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `sender`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.partnerWithdrawMigrationFee({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    sender: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.partner.partnerWithdrawMigrationFee({
+    pool: address('abcdefghijklmnopqrstuvwxyz1234567890'),
+    sender: wallet,
 })
 ```
 
@@ -1599,28 +1796,30 @@ Claims the partner's pool creation fee from the pool. (The pool creation fee is 
 ```typescript
 claimPartnerPoolCreationFee(
         params: ClaimPartnerPoolCreationFeeParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimPartnerPoolCreationFeeParams {
-    pool: PublicKey // The pool address
-    feeReceiver: PublicKey // The wallet that will claim the fee
+    pool: Address // The pool address
+    feeClaimer: TransactionSigner // The config's feeClaimer
+    feeReceiver: Address // The wallet that will claim the fee
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `feeClaimer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.partner.claimPartnerPoolCreationFee({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    feeReceiver: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.partner.claimPartnerPoolCreationFee({
+    pool: address('abcdefghijklmnopqrstuvwxyz1234567890'),
+    feeClaimer: wallet,
+    feeReceiver: wallet.address,
 })
 ```
 
@@ -1888,11 +2087,11 @@ const curveConfigWithScheduler = buildCurve({
 })
 
 // Use the curve config in createConfig
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2022,11 +2221,11 @@ const curveConfig = buildCurveWithMarketCap({
     migrationMarketCap: 3000,
 })
 
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2133,11 +2332,11 @@ const curveConfig = buildCurveWithTwoSegments({
     percentageSupplyOnMigration: 10,
 })
 
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2246,11 +2445,11 @@ const curveConfig = buildCurveWithMidPrice({
     percentageSupplyOnMigration: 20,
 })
 
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2364,11 +2563,11 @@ const curveConfig = buildCurveWithLiquidityWeights({
     liquidityWeights,
 })
 
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2418,7 +2617,7 @@ interface BuildCurveWithCustomSqrtPricesParams {
     lockedVesting: LockedVestingParams
     activationType: ActivationType
     // buildCurveWithCustomSqrtPrices-specific parameters:
-    sqrtPrices: BN[] // Array of custom sqrt prices (must be in ascending order, min 2 elements)
+    sqrtPrices: bigint[] // Array of custom sqrt prices (must be in ascending order, min 2 elements)
     liquidityWeights?: number[] // Optional weights for each segment. Length must be sqrtPrices.length - 1. If not provided, liquidity is distributed evenly.
 }
 ```
@@ -2498,11 +2697,11 @@ const curveConfig = buildCurveWithCustomSqrtPrices({
     liquidityWeights,
 })
 
-const transaction = await client.partner.createConfig({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet.publicKey,
-    leftoverReceiver: wallet.publicKey,
-    payer: wallet.publicKey,
+const { instructions } = await client.partner.createConfig({
+    config: configKeypair,
+    feeClaimer: wallet.address,
+    leftoverReceiver: wallet.address,
+    payer: wallet,
     quoteMint: NATIVE_MINT,
     ...curveConfig,
 })
@@ -2511,7 +2710,7 @@ const transaction = await client.partner.createConfig({
 **Notes**
 
 - What does sqrt prices do?
-    - The `sqrtPrices` is an array of BN values representing the sqrt prices of the curve segments.
+    - The `sqrtPrices` is an array of bigint values representing the sqrt prices of the curve segments.
     - The length of the `sqrtPrices` array must be at least 2.
     - The first price will be the starting price (pMin) and the last price will be the migration price (pMax).
     - The prices must be in ascending order.
@@ -2542,31 +2741,31 @@ Swaps between base and quote or quote and base on the Dynamic Bonding Curve.
 **Function**
 
 ```typescript
-swap(params: SwapParams): Promise<Transaction>
+swap(params: SwapParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface SwapParams {
-    owner: PublicKey // The person swapping the tokens
-    amountIn: BN // The amount of quote or base tokens to swap
-    minimumAmountOut: BN // The minimum amount of quote or base tokens to receive
+    owner: TransactionSigner // The person swapping the tokens
+    amountIn: bigint // The amount of quote or base tokens to swap
+    minimumAmountOut: bigint // The minimum amount of quote or base tokens to receive
     swapBaseForQuote: boolean // Whether to swap base for quote. true = swap base for quote, false = swap quote for base
-    pool: PublicKey // The pool address
-    referralTokenAccount: PublicKey | null // The referral token account (optional)
-    payer?: PublicKey // The payer of the transaction (optional)
+    pool: Address // The pool address
+    referralTokenAccount: Address | null // The referral token account (optional)
+    payer?: TransactionSigner // The payer of the transaction (optional)
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `owner`, and `payer` when it is given.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 const virtualPoolState = await client.state.getPool(poolAddress)
 if (!virtualPoolState) throw new Error('Pool not found')
@@ -2574,10 +2773,7 @@ const poolConfigState = await client.state.getPoolConfig(
     virtualPoolState.poolState.config
 )
 if (!poolConfigState) throw new Error('Config not found')
-const currentPoint = await getCurrentPoint(
-    connection,
-    poolConfigState.activationType
-)
+const currentPoint = await getCurrentPoint(rpc, poolConfigState.activationType)
 
 const quote = client.pool.swapQuote({
     virtualPool: virtualPoolState,
@@ -2588,14 +2784,14 @@ const quote = client.pool.swapQuote({
     currentPoint,
 })
 
-const transaction = await client.pool.swap({
-    owner: wallet.publicKey,
+const { instructions } = await client.pool.swap({
+    owner: wallet,
     amountIn,
     minimumAmountOut: quote.minimumAmountOut,
     swapBaseForQuote: false,
     pool: poolAddress,
     referralTokenAccount: null,
-    payer: payer.publicKey,
+    payer,
 })
 ```
 
@@ -2626,17 +2822,17 @@ interface SwapQuoteParams {
     virtualPool: VirtualPool // The virtual pool account state, from client.state.getPool
     config: PoolConfig // The pool config account state, from client.state.getPoolConfig
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
-    amountIn: BN // The amount of tokens to swap in
+    amountIn: bigint // The amount of tokens to swap in
     slippageBps?: number // The slippage in bps, 0 to 10_000. Defaults to 0
     hasReferral?: boolean // Whether to include a referral fee. Defaults to false
     eligibleForFirstSwapWithMinFee?: boolean // True only for the pool's first swap bundled with initialize_pool. Defaults to false
-    currentPoint: BN // The current point
+    currentPoint: bigint // The current point
 } & QuoteTransferFees
 
 type QuoteTransferFees = {
-    currentEpoch?: number
-    baseMint?: Mint // The decoded base mint account
-    quoteMint?: Mint // The decoded quote mint account
+    currentEpoch?: bigint
+    baseMint?: Account<Mint> // The decoded base mint account
+    quoteMint?: Account<Mint> // The decoded quote mint account
     baseTransferFeeBasisPoints?: number
 }
 ```
@@ -2645,22 +2841,22 @@ type QuoteTransferFees = {
 
 ```typescript
 interface SwapQuoteResult {
-    actualInputAmount: BN // The input after the trading fee and any transfer fee
-    outputAmount: BN // The output before any transfer fee on the output mint
-    nextSqrtPrice: BN
-    tradingFee: BN
-    protocolFee: BN
-    referralFee: BN
-    minimumAmountOut: BN // excludedTransferFeeAmountOut reduced by slippageBps
-    includedTransferFeeAmountIn: BN // What the user pays, equal to amountIn
-    excludedTransferFeeAmountOut: BN // What the user receives
+    actualInputAmount: bigint // The input after the trading fee and any transfer fee
+    outputAmount: bigint // The output before any transfer fee on the output mint
+    nextSqrtPrice: bigint
+    tradingFee: bigint
+    protocolFee: bigint
+    referralFee: bigint
+    minimumAmountOut: bigint // excludedTransferFeeAmountOut reduced by slippageBps
+    includedTransferFeeAmountIn: bigint // What the user pays, equal to amountIn
+    excludedTransferFeeAmountOut: bigint // What the user receives
 }
 ```
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 const virtualPoolState = await client.state.getPool(poolAddress)
 if (!virtualPoolState) throw new Error('Pool not found')
@@ -2668,10 +2864,7 @@ const poolConfigState = await client.state.getPoolConfig(
     virtualPoolState.poolState.config
 )
 if (!poolConfigState) throw new Error('Config not found')
-const currentPoint = await getCurrentPoint(
-    connection,
-    poolConfigState.activationType
-)
+const currentPoint = await getCurrentPoint(rpc, poolConfigState.activationType)
 
 const quote = client.pool.swapQuote({
     virtualPool: virtualPoolState,
@@ -2698,45 +2891,45 @@ Swaps between base and quote or quote and base on the Dynamic Bonding Curve with
 **Function**
 
 ```typescript
-swap2(params: Swap2Params): Promise<Transaction>
+swap2(params: Swap2Params): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface Swap2Params {
-    owner: PublicKey // The wallet performing the swap
-    pool: PublicKey // The pool address to swap on
+    owner: TransactionSigner // The wallet performing the swap
+    pool: Address // The pool address to swap on
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
-    referralTokenAccount: PublicKey | null // The referral token account (optional)
-    payer?: PublicKey // The payer of the transaction (optional)
+    referralTokenAccount: Address | null // The referral token account (optional)
+    payer?: TransactionSigner // The payer of the transaction (optional)
 } & (
     | {
           swapMode: SwapMode.ExactIn // Swap exact input amount
-          amountIn: BN // The exact amount to swap in
-          minimumAmountOut: BN // Minimum amount expected out (slippage protection)
+          amountIn: bigint // The exact amount to swap in
+          minimumAmountOut: bigint // Minimum amount expected out (slippage protection)
       }
     | {
           swapMode: SwapMode.PartialFill // Allow partial fills
-          amountIn: BN // The amount to swap in
-          minimumAmountOut: BN // Minimum amount expected out (slippage protection)
+          amountIn: bigint // The amount to swap in
+          minimumAmountOut: bigint // Minimum amount expected out (slippage protection)
       }
     | {
           swapMode: SwapMode.ExactOut // Swap for exact output amount
-          amountOut: BN // The exact amount desired out
-          maximumAmountIn: BN // Maximum amount willing to pay in (slippage protection)
+          amountOut: bigint // The exact amount desired out
+          maximumAmountIn: bigint // Maximum amount willing to pay in (slippage protection)
       }
 )
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `owner`, and `payer` when it is given.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 const virtualPoolState = await client.state.getPool(poolAddress)
 if (!virtualPoolState) throw new Error('Pool not found')
@@ -2744,10 +2937,7 @@ const poolConfigState = await client.state.getPoolConfig(
     virtualPoolState.poolState.config
 )
 if (!poolConfigState) throw new Error('Config not found')
-const currentPoint = await getCurrentPoint(
-    connection,
-    poolConfigState.activationType
-)
+const currentPoint = await getCurrentPoint(rpc, poolConfigState.activationType)
 
 const quote = client.pool.swapQuote2({
     virtualPool: virtualPoolState,
@@ -2759,15 +2949,15 @@ const quote = client.pool.swapQuote2({
     swapMode: SwapMode.PartialFill,
 })
 
-const transaction = await client.pool.swap2({
+const { instructions } = await client.pool.swap2({
     amountIn,
     minimumAmountOut: quote.minimumAmountOut,
     swapMode: SwapMode.PartialFill,
     swapBaseForQuote: false,
-    owner: wallet.publicKey,
+    owner: wallet,
     pool: poolAddress,
     referralTokenAccount: null,
-    payer: payer.publicKey,
+    payer,
 })
 ```
 
@@ -2791,45 +2981,45 @@ Swaps on a transfer-hook pool using `SwapMode.ExactIn`, `SwapMode.ExactOut`, or 
 **Function**
 
 ```typescript
-swap2WithTransferHook(params: Swap2Params): Promise<Transaction>
+swap2WithTransferHook(params: Swap2Params): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface Swap2Params {
-    owner: PublicKey // The wallet performing the swap
-    pool: PublicKey // The pool address to swap on
+    owner: TransactionSigner // The wallet performing the swap
+    pool: Address // The pool address to swap on
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
-    referralTokenAccount: PublicKey | null // The referral token account (optional)
-    payer?: PublicKey // The payer of the transaction (optional)
+    referralTokenAccount: Address | null // The referral token account (optional)
+    payer?: TransactionSigner // The payer of the transaction (optional)
 } & (
     | {
           swapMode: SwapMode.ExactIn // Swap exact input amount
-          amountIn: BN // The exact amount to swap in
-          minimumAmountOut: BN // Minimum amount expected out (slippage protection)
+          amountIn: bigint // The exact amount to swap in
+          minimumAmountOut: bigint // Minimum amount expected out (slippage protection)
       }
     | {
           swapMode: SwapMode.PartialFill // Allow partial fills
-          amountIn: BN // The amount to swap in
-          minimumAmountOut: BN // Minimum amount expected out (slippage protection)
+          amountIn: bigint // The amount to swap in
+          minimumAmountOut: bigint // Minimum amount expected out (slippage protection)
       }
     | {
           swapMode: SwapMode.ExactOut // Swap for exact output amount
-          amountOut: BN // The exact amount desired out
-          maximumAmountIn: BN // Maximum amount willing to pay in (slippage protection)
+          amountOut: bigint // The exact amount desired out
+          maximumAmountIn: bigint // Maximum amount willing to pay in (slippage protection)
       }
 )
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `owner`, and `payer` when it is given.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 const virtualPoolState = await client.state.getPool(poolAddress)
 if (!virtualPoolState) throw new Error('Pool not found')
@@ -2837,10 +3027,7 @@ const poolConfigState = await client.state.getPoolConfig(
     virtualPoolState.poolState.config
 )
 if (!poolConfigState) throw new Error('Config not found')
-const currentPoint = await getCurrentPoint(
-    connection,
-    poolConfigState.activationType
-)
+const currentPoint = await getCurrentPoint(rpc, poolConfigState.activationType)
 
 const quote = client.pool.swapQuote2({
     virtualPool: virtualPoolState,
@@ -2852,15 +3039,15 @@ const quote = client.pool.swapQuote2({
     swapMode: SwapMode.ExactIn,
 })
 
-const transaction = await client.pool.swap2WithTransferHook({
+const { instructions } = await client.pool.swap2WithTransferHook({
     amountIn,
     minimumAmountOut: quote.minimumAmountOut,
     swapMode: SwapMode.ExactIn,
     swapBaseForQuote: false,
-    owner: wallet.publicKey,
+    owner: wallet,
     pool: poolAddress,
     referralTokenAccount: null,
-    payer: payer.publicKey,
+    payer,
 })
 ```
 
@@ -2883,10 +3070,10 @@ swapQuote2(
     params: SwapQuote2Params & {
         swapMode: SwapMode.ExactIn | SwapMode.PartialFill
     }
-): SwapQuote2Result & { minimumAmountOut: BN }
+): SwapQuote2Result & { minimumAmountOut: bigint }
 swapQuote2(
     params: SwapQuote2Params & { swapMode: SwapMode.ExactOut }
-): SwapQuote2Result & { maximumAmountIn: BN }
+): SwapQuote2Result & { maximumAmountIn: bigint }
 swapQuote2(params: SwapQuote2Params): SwapQuote2Result
 ```
 
@@ -2899,20 +3086,20 @@ interface SwapQuote2Params {
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
     hasReferral?: boolean // Whether to include a referral fee. Defaults to false
     eligibleForFirstSwapWithMinFee?: boolean // True only for the pool's first swap bundled with initialize_pool. Defaults to false
-    currentPoint: BN // The current point
+    currentPoint: bigint // The current point
     slippageBps?: number // The slippage in bps, 0 to 10_000. Defaults to 0
 } & (
     | {
           swapMode: SwapMode.ExactIn // Swap exact input amount
-          amountIn: BN // The exact amount to swap in
+          amountIn: bigint // The exact amount to swap in
       }
     | {
           swapMode: SwapMode.PartialFill // Allow partial fills
-          amountIn: BN // The amount to swap in
+          amountIn: bigint // The amount to swap in
       }
     | {
           swapMode: SwapMode.ExactOut // Swap for exact output amount
-          amountOut: BN // The exact amount to swap out
+          amountOut: bigint // The exact amount to swap out
       }
 ) &
     QuoteTransferFees // currentEpoch, baseMint, quoteMint, baseTransferFeeBasisPoints, see getSwapQuoteTransferFees
@@ -2922,18 +3109,18 @@ interface SwapQuote2Params {
 
 ```typescript
 interface SwapQuote2Result {
-    includedFeeInputAmount: BN // The input before the trading fee
-    excludedFeeInputAmount: BN // The input after the trading fee
-    amountLeft: BN // The input the curve could not take. Non-zero only for PartialFill
-    outputAmount: BN
-    nextSqrtPrice: BN
-    tradingFee: BN
-    protocolFee: BN
-    referralFee: BN
-    minimumAmountOut?: BN // ExactIn and PartialFill
-    maximumAmountIn?: BN // ExactOut
-    includedTransferFeeAmountIn: BN // What the user pays
-    excludedTransferFeeAmountOut: BN // What the user receives
+    includedFeeInputAmount: bigint // The input before the trading fee
+    excludedFeeInputAmount: bigint // The input after the trading fee
+    amountLeft: bigint // The input the curve could not take. Non-zero only for PartialFill
+    outputAmount: bigint
+    nextSqrtPrice: bigint
+    tradingFee: bigint
+    protocolFee: bigint
+    referralFee: bigint
+    minimumAmountOut?: bigint // ExactIn and PartialFill
+    maximumAmountIn?: bigint // ExactOut
+    includedTransferFeeAmountIn: bigint // What the user pays
+    excludedTransferFeeAmountOut: bigint // What the user receives
 }
 ```
 
@@ -2942,7 +3129,7 @@ interface SwapQuote2Result {
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
 const virtualPoolState = await client.state.getPool(poolAddress)
 if (!virtualPoolState) throw new Error('Pool not found')
@@ -2950,10 +3137,7 @@ const poolConfigState = await client.state.getPoolConfig(
     virtualPoolState.poolState.config
 )
 if (!poolConfigState) throw new Error('Config not found')
-const currentPoint = await getCurrentPoint(
-    connection,
-    poolConfigState.activationType
-)
+const currentPoint = await getCurrentPoint(rpc, poolConfigState.activationType)
 
 const quote = client.pool.swapQuote2({
     virtualPool: virtualPoolState,
@@ -2989,7 +3173,7 @@ const quote = client.pool.swapQuote2({
     slippageBps: 50,
     currentPoint,
     swapMode: SwapMode.ExactIn,
-    ...(await getSwapQuoteTransferFees(connection, poolConfigState, {
+    ...(await getSwapQuoteTransferFees(rpc, poolConfigState, {
         baseMint: virtualPoolState.poolState.baseMint,
     })),
 })
@@ -3015,11 +3199,11 @@ getQuoteFromInputAmount(
 type SimulatedQuoteFromInputAmountParams = {
     config: ConfigParameters | PoolConfig
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
-    amountIn: BN
+    amountIn: bigint
     swapMode?: SwapMode.ExactIn | SwapMode.PartialFill
     slippageBps?: number
     hasReferral?: boolean
-    currentPoint?: BN // Initialization point. Omit to use 0
+    currentPoint?: bigint // Initialization point. Omit to use 0
     eligibleForFirstSwapWithMinFee?: boolean
     quoteTokenFlag?: number // TokenType.Token2022 when the quote mint is Token-2022. Must match the stored flag when config is a PoolConfig
 } & QuoteTransferFees
@@ -3038,7 +3222,7 @@ const curveConfig = buildCurve(curveParams)
 const quote = client.pool.getQuoteFromInputAmount({
     config: curveConfig,
     swapBaseForQuote: false, // quote -> base
-    amountIn: new BN(10_000_000_000),
+    amountIn: 10_000_000_000n,
     swapMode: SwapMode.ExactIn,
     slippageBps: 100,
 })
@@ -3055,10 +3239,10 @@ const quote = client.pool.getQuoteFromInputAmount({
 const quote = client.pool.getQuoteFromInputAmount({
     config: curveConfig,
     swapBaseForQuote: false,
-    amountIn: new BN(10_000_000),
+    amountIn: 10_000_000n,
     quoteTokenFlag: TokenType.Token2022,
-    ...(await getSwapQuoteTransferFees(connection, {
-        quoteMint, // PublicKey of the Token-2022 quote mint
+    ...(await getSwapQuoteTransferFees(rpc, {
+        quoteMint, // Address of the Token-2022 quote mint
         quoteTokenFlag: TokenType.Token2022,
     })),
 })
@@ -3073,8 +3257,8 @@ if (!poolConfig) throw new Error('Config not found')
 const quote = client.pool.getQuoteFromInputAmount({
     config: poolConfig,
     swapBaseForQuote: false,
-    amountIn: new BN(10_000_000),
-    ...(await getSwapQuoteTransferFees(connection, poolConfig)),
+    amountIn: 10_000_000n,
+    ...(await getSwapQuoteTransferFees(rpc, poolConfig)),
 })
 ```
 
@@ -3100,10 +3284,10 @@ getQuoteFromOutputAmount(
 type SimulatedQuoteFromOutputAmountParams = {
     config: ConfigParameters | PoolConfig
     swapBaseForQuote: boolean // True for base->quote, false for quote->base
-    amountOut: BN
+    amountOut: bigint
     slippageBps?: number
     hasReferral?: boolean
-    currentPoint?: BN // Initialization point. Omit to use 0
+    currentPoint?: bigint // Initialization point. Omit to use 0
     eligibleForFirstSwapWithMinFee?: boolean
     quoteTokenFlag?: number // TokenType.Token2022 when the quote mint is Token-2022. Must match the stored flag when config is a PoolConfig
 } & QuoteTransferFees
@@ -3122,7 +3306,7 @@ const curveConfig = buildCurve(curveParams)
 const quote = client.pool.getQuoteFromOutputAmount({
     config: curveConfig,
     swapBaseForQuote: false, // quote -> base
-    amountOut: new BN(1_000_000_000_000),
+    amountOut: 1_000_000_000_000n,
     slippageBps: 100,
 })
 
@@ -3146,28 +3330,28 @@ Creates a new locker account when migrating from Dynamic Bonding Curve to DAMM V
 **Function**
 
 ```typescript
-createLocker(params: CreateLockerParams): Promise<Transaction>
+createLocker(params: CreateLockerParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreateLockerParams {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.createLocker({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
+const { instructions } = await client.migration.createLocker({
+    payer,
+    pool: poolAddress,
 })
 ```
 
@@ -3186,28 +3370,29 @@ Withdraws leftover tokens from the Dynamic Bonding Curve pool.
 ```typescript
 withdrawLeftover(
         params: WithdrawLeftoverParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface WithdrawLeftoverParams {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    leftoverReceiver?: TransactionSigner // The leftover receiver, when the base mint charges a transfer fee
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `payer`, and `leftoverReceiver` when the base mint charges a transfer fee on the leftover.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.withdrawLeftover({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
+const { instructions } = await client.migration.withdrawLeftover({
+    payer,
+    pool: poolAddress,
 })
 ```
 
@@ -3215,7 +3400,7 @@ const transaction = await client.migration.withdrawLeftover({
 
 - This function is called when there are leftover tokens in the Dynamic Bonding Curve pool after migration.
 - The leftover tokens will be sent to the `leftoverReceiver` that was specified in the config key.
-- When the base mint charges a transfer fee on the leftover, `leftoverReceiver` must sign the instruction.
+- When the base mint charges a transfer fee on the leftover, the leftover receiver must sign. Pass its signer as `leftoverReceiver`. Without it the account is still marked as a signer, for a signature added later.
 
 ---
 
@@ -3228,30 +3413,30 @@ Creates a new DAMM V1 migration metadata account.
 ```typescript
 createDammV1MigrationMetadata(
         params: CreateDammV1MigrationMetadataParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreateDammV1MigrationMetadataParams {
-    payer: PublicKey // The payer of the transaction
-    virtualPool: PublicKey // The virtual pool address
-    config: PublicKey // The config address
+    payer: TransactionSigner // The payer of the transaction
+    virtualPool: Address // The virtual pool address
+    config: Address // The config address
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.createDammV1MigrationMetadata({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    virtualPool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.migration.createDammV1MigrationMetadata({
+    payer,
+    virtualPool: poolAddress,
+    config: configAddress,
 })
 ```
 
@@ -3268,36 +3453,37 @@ Migrates the Dynamic Bonding Curve pool to DAMM V1.
 **Function**
 
 ```typescript
-migrateToDammV1(params: MigrateToDammV1Params): Promise<Transaction>
+migrateToDammV1(params: MigrateToDammV1Params): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface MigrateToDammV1Params {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    dammConfig?: PublicKey // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    dammConfig?: Address // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.migrateToDammV1({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    dammConfig: new PublicKey('8f848CEy8eY6PhJ3VcemtBDzPPSD4Vq7aJczLZ3o8MmX'),
+const { instructions } = await client.migration.migrateToDammV1({
+    payer,
+    pool: poolAddress,
+    dammConfig: address('8f848CEy8eY6PhJ3VcemtBDzPPSD4Vq7aJczLZ3o8MmX'),
 })
 ```
 
 **Notes**
 
 - `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- The migration uses more compute units than the default limit allows, and the builder does not set one. Set a limit of 500,000 on the transaction message with `setTransactionMessageComputeUnitLimit`, or send with the version 1 helper of [Sending a Transaction](#sending-a-transaction), which takes the limit from a simulation.
 
 ---
 
@@ -3308,31 +3494,31 @@ Locks a DAMM V1 LP token for a partner or creator.
 **Function**
 
 ```typescript
-lockDammV1LpToken(params: DammLpTokenParams): Promise<Transaction>
+lockDammV1LpToken(params: DammLpTokenParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface DammLpTokenParams {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    dammConfig?: PublicKey // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    dammConfig?: Address // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
     isPartner: boolean // Whether the LP token is a partner
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.lockDammV1LpToken({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    dammConfig: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.migration.lockDammV1LpToken({
+    payer,
+    pool: poolAddress,
+    dammConfig,
     isPartner: true,
 })
 ```
@@ -3351,31 +3537,31 @@ Claims a DAMM V1 LP token for a partner or creator.
 **Function**
 
 ```typescript
-claimDammV1LpToken(params: DammLpTokenParams): Promise<Transaction>
+claimDammV1LpToken(params: DammLpTokenParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface DammLpTokenParams {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    dammConfig?: PublicKey // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    dammConfig?: Address // The DAMM v1 config. Defaults to DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
     isPartner: boolean // Whether the LP token is a partner
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.migration.claimDammV1LpToken({
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    dammConfig: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.migration.claimDammV1LpToken({
+    payer,
+    pool: poolAddress,
+    dammConfig,
     isPartner: true,
 })
 ```
@@ -3403,9 +3589,9 @@ migrateToDammV2(
 
 ```typescript
 interface MigrateToDammV2Params {
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    dammConfig?: PublicKey // The DAMM v2 config. Defaults to DAMM_V2_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    dammConfig?: Address // The DAMM v2 config. Defaults to DAMM_V2_MIGRATION_FEE_ADDRESS[migrationFeeOption] of the pool's config
 }
 ```
 
@@ -3413,9 +3599,9 @@ interface MigrateToDammV2Params {
 
 ```typescript
 interface MigrateToDammV2Response {
-    transaction: Transaction
-    firstPositionNftKeypair: Keypair // Signs the transaction
-    secondPositionNftKeypair: Keypair // Signs the transaction
+    instructions: Instruction[]
+    firstPositionNftKeypair: KeyPairSigner // Signs the transaction
+    secondPositionNftKeypair: KeyPairSigner // Signs the transaction
 }
 ```
 
@@ -3424,17 +3610,12 @@ The transaction creates two DAMM v2 position NFT mints, so both keypairs must si
 **Example**
 
 ```typescript
-const { transaction, firstPositionNftKeypair, secondPositionNftKeypair } =
-    await client.migration.migrateToDammV2({
-        payer: payer.publicKey,
-        pool: poolAddress,
-    })
-
-await sendAndConfirmTransaction(connection, transaction, [
+const { instructions } = await client.migration.migrateToDammV2({
     payer,
-    firstPositionNftKeypair,
-    secondPositionNftKeypair,
-])
+    pool: poolAddress,
+})
+
+await send(instructions, payer)
 ```
 
 **Notes**
@@ -3442,6 +3623,7 @@ await sendAndConfirmTransaction(connection, transaction, [
 - The SDK does not check the quote mint's transfer fee; the program does. It rejects a version 0 config when the quote mint's current transfer fee is non-zero. Any other version with `transferFeeFlag` 1, or a quote mint that has a transfer fee or a live transfer fee config authority, must use a constant token supply, no locked vesting, `MigrationFeeOption.Customizable`, and `MigratedCollectFeeMode.Compounding`.
 - On that path, `getTransferFeeMigrationPositionSplit` returns the second position's numerator and liquidity.
 - `dammConfig` defaults to `DAMM_V2_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- The migration uses more compute units than the default limit allows, and the builder does not set one. Set a limit of 600,000 on the transaction message with `setTransactionMessageComputeUnitLimit`, or send with the version 1 helper of [Sending a Transaction](#sending-a-transaction), which takes the limit from a simulation.
 
 ---
 
@@ -3454,39 +3636,39 @@ Creates a new pool with the config key.
 **Function**
 
 ```typescript
-createPool(params: CreatePoolParams): Promise<Transaction>
+createPool(params: CreatePoolParams): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreatePoolParams {
-    baseMint: PublicKey // The base mint address (generated by you)
-    config: PublicKey // The config account address
+    baseMint: TransactionSigner // The base mint address (generated by you)
+    config: Address // The config account address
     name: string // The name of the pool
     symbol: string // The symbol of the pool
     uri: string // The uri of the pool
-    payer: PublicKey // The payer of the transaction
-    poolCreator: PublicKey // The pool creator of the transaction
-    tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+    payer: TransactionSigner // The payer of the transaction
+    poolCreator: TransactionSigner // The pool creator of the transaction
+    tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
 }
 ```
 
 **Returns**
 
-- A transaction that requires signatures from the payer, the baseMint keypair, and the poolCreator before being submitted to the network.
+- `{ instructions }`. Signers: `payer`, `baseMint`, `poolCreator`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.createPool({
-    baseMint: new PublicKey('0987654321zyxwvutsrqponmlkjihgfedcba'),
-    config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.createPool({
+    baseMint,
+    config: configAddress,
     name: 'Meteora',
     symbol: 'MET',
     uri: 'https://launch.meteora.ag',
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    poolCreator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+    payer,
+    poolCreator,
 })
 ```
 
@@ -3507,40 +3689,40 @@ Creates a Token-2022 transfer-hook pool from an existing transfer-hook config.
 ```typescript
 createPoolWithTransferHook(
         params: CreatePoolWithTransferHookParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreatePoolWithTransferHookParams {
-    baseMint: PublicKey // The base mint address (generated by you)
-    config: PublicKey // The transfer-hook config account address
+    baseMint: TransactionSigner // The base mint address (generated by you)
+    config: Address // The transfer-hook config account address
     name: string // The name of the pool
     symbol: string // The symbol of the pool
     uri: string // The URI of the pool
-    payer: PublicKey // The payer of the transaction
-    poolCreator: PublicKey // The pool creator of the transaction
-    transferHookProgram?: PublicKey // The Token-2022 transfer-hook program. Defaults to the config's; a different program throws
-    tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+    payer: TransactionSigner // The payer of the transaction
+    poolCreator: TransactionSigner // The pool creator of the transaction
+    transferHookProgram?: Address // The Token-2022 transfer-hook program. Defaults to the config's; a different program throws
+    tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
 }
 ```
 
 **Returns**
 
-- A transaction that requires signatures from the payer, the baseMint keypair, and the poolCreator before being submitted to the network.
+- `{ instructions }`. Signers: `payer`, `baseMint`, `poolCreator`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.createPoolWithTransferHook({
-    baseMint: baseMintKeypair.publicKey,
+const { instructions } = await client.creator.createPoolWithTransferHook({
+    baseMint: baseMintKeypair,
     config: configAddress,
     name: 'Meteora',
     symbol: 'MET',
     uri: 'https://launch.meteora.ag/icons/logo.svg',
-    payer: payer.publicKey,
-    poolCreator: poolCreator.publicKey,
+    payer,
+    poolCreator,
 })
 ```
 
@@ -3561,7 +3743,7 @@ Creates a new pool with the config key and buys the token immediately.
 ```typescript
 createPoolWithFirstBuy(
         params: CreatePoolWithFirstBuyParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -3569,49 +3751,49 @@ createPoolWithFirstBuy(
 ```typescript
 interface CreatePoolWithFirstBuyParams {
     createPoolParam: {
-        baseMint: PublicKey // The base mint address (generated by you)
-        config: PublicKey // The config account address
+        baseMint: TransactionSigner // The base mint address (generated by you)
+        config: Address // The config account address
         name: string // The name of the pool
         symbol: string // The symbol of the pool
         uri: string // The uri of the pool
-        payer: PublicKey // The payer of the transaction
-        poolCreator: PublicKey // The pool creator of the transaction
-        tokenBadge?: PublicKey // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
+        payer: TransactionSigner // The payer of the transaction
+        poolCreator: TransactionSigner // The pool creator of the transaction
+        tokenBadge?: Address // Deprecated. The SDK derives the quote mint's token badge when the mint needs one
     }
     firstBuyParam?: {
         // Optional first buy param
-        buyer: PublicKey // The buyer of the transaction
-        receiver?: PublicKey // Optional: The receiver of the transaction
-        buyAmount: BN // The amount of tokens to buy
-        minimumAmountOut: BN // The minimum amount of tokens to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        buyer: TransactionSigner // The buyer of the transaction
+        receiver?: Address // Optional: The receiver of the transaction
+        buyAmount: bigint // The amount of tokens to buy
+        minimumAmountOut: bigint // The minimum amount of tokens to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
     }
 }
 ```
 
 **Returns**
 
-A transaction containing pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`.
+`{ instructions }`, the pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `baseMint`, `poolCreator`, and `buyer` when the first buy is included.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
-const transaction = await client.creator.createPoolWithFirstBuy({
+const { instructions } = await client.creator.createPoolWithFirstBuy({
     createPoolParam: {
-        baseMint: new PublicKey('0987654321zyxwvutsrqponmlkjihgfedcba'),
-        config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+        baseMint,
+        config: configAddress,
         name: 'Meteora',
         symbol: 'MET',
         uri: 'https://launch.meteora.ag/icons/logo.svg',
-        payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-        poolCreator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+        payer,
+        poolCreator,
     },
     firstBuyParam: {
-        buyer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+        buyer,
         buyAmount: amountIn,
-        minimumAmountOut: new BN(1),
+        minimumAmountOut: 1n,
         referralTokenAccount: null,
     },
 })
@@ -3620,7 +3802,7 @@ const transaction = await client.creator.createPoolWithFirstBuy({
 **Notes**
 
 - The `poolCreator` is required to sign when creating the pool.
-- The `buyer` is required to sign when `firstBuyParam` is provided.
+- The `buyer` is required to sign when `firstBuyParam` is provided with `buyAmount > 0`.
 - The `minimumAmountOut` parameter protects against slippage. Set it to a value slightly lower than the expected output.
 - The `referralTokenAccount` parameter is an optional token account. If provided, the referral fee will be applied to the transaction.
 - The `receiver` parameter is an optional account. If provided, the token will be sent to the receiver address.
@@ -3636,7 +3818,7 @@ Creates a transfer-hook pool from an existing config and optionally appends a fi
 ```typescript
 createPoolWithFirstBuyWithTransferHook(
         params: CreatePoolWithFirstBuyWithTransferHookParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -3645,11 +3827,11 @@ createPoolWithFirstBuyWithTransferHook(
 interface CreatePoolWithFirstBuyWithTransferHookParams {
     createPoolParam: CreatePoolWithTransferHookParams
     firstBuyParam?: {
-        buyer: PublicKey // The buyer of the transaction
-        receiver?: PublicKey // Optional receiver of the bought tokens
-        buyAmount: BN // The quote token amount to spend
-        minimumAmountOut: BN // The minimum base token amount to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        buyer: TransactionSigner // The buyer of the transaction
+        receiver?: Address // Optional receiver of the bought tokens
+        buyAmount: bigint // The quote token amount to spend
+        minimumAmountOut: bigint // The minimum base token amount to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
         transferHookAccountsInfo: TransferHookAccountsInfo // The slice info for transferHookAccounts
         transferHookAccounts: AccountMeta[] // The transfer-hook remaining accounts for the base mint
     }
@@ -3658,28 +3840,28 @@ interface CreatePoolWithFirstBuyWithTransferHookParams {
 
 **Returns**
 
-A transaction containing transfer-hook pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`.
+`{ instructions }`, the transfer-hook pool creation instructions, with first-buy instructions included when `firstBuyParam` is provided and `buyAmount > 0`. Signers: `payer`, `baseMint`, `poolCreator`, and `buyer` when the first buy is included.
 
 **Example**
 
 ```typescript
-const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, connection)
+const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
-const transaction = await client.creator.createPoolWithFirstBuyWithTransferHook(
-    {
+const { instructions } =
+    await client.creator.createPoolWithFirstBuyWithTransferHook({
         createPoolParam: {
-            baseMint: baseMintKeypair.publicKey,
+            baseMint: baseMintKeypair,
             config: configAddress,
             name: 'Meteora',
             symbol: 'MET',
             uri: 'https://launch.meteora.ag/icons/logo.svg',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
+            payer: poolCreator,
+            poolCreator,
         },
         firstBuyParam: {
-            buyer: poolCreator.publicKey,
+            buyer: poolCreator,
             buyAmount: amountIn,
-            minimumAmountOut: new BN(0),
+            minimumAmountOut: 0n,
             referralTokenAccount: null,
             // the hook's accounts for baseMint, as AccountMeta[]
             transferHookAccounts,
@@ -3692,8 +3874,7 @@ const transaction = await client.creator.createPoolWithFirstBuyWithTransferHook(
                 ],
             },
         },
-    }
-)
+    })
 ```
 
 **Notes**
@@ -3701,7 +3882,7 @@ const transaction = await client.creator.createPoolWithFirstBuyWithTransferHook(
 - `transferHookAccountsInfo` and `transferHookAccounts` are required. The base mint does not exist yet, so neither the SDK nor `addExtraAccountMetasForExecute` can read the hook's accounts from chain, and an empty list throws. Derive them yourself: the extra account meta list PDA of the hook program for `baseMint`, the accounts that list will hold, and the hook program, with one `AccountsType.TransferHookBase` slice per buy giving their count.
 - The hook's extra account meta list for `baseMint` cannot exist before the pool creates the mint either. Insert its initialize instruction right after the pool initialization instruction, before the first buy.
 - `createPoolParam.transferHookProgram` is optional and defaults to the config's transfer hook program.
-- The `buyer` is required to sign when `firstBuyParam` is provided.
+- The `buyer` is required to sign when `firstBuyParam` is provided with `buyAmount > 0`.
 
 ---
 
@@ -3714,7 +3895,7 @@ Creates a new pool with the config key and buys the token immediately with partn
 ```typescript
 createPoolWithPartnerAndCreatorFirstBuy(
         params: CreatePoolWithPartnerAndCreatorFirstBuyParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -3722,76 +3903,66 @@ createPoolWithPartnerAndCreatorFirstBuy(
 ```typescript
 interface CreatePoolWithPartnerAndCreatorFirstBuyParams {
     createPoolParam: {
-        baseMint: PublicKey // The base mint address (generated by you)
-        config: PublicKey // The config account address
+        baseMint: TransactionSigner // The base mint address (generated by you)
+        config: Address // The config account address
         name: string // The name of the pool
         symbol: string // The symbol of the pool
         uri: string // The uri of the pool
-        payer: PublicKey // The payer of the transaction
-        poolCreator: PublicKey // The pool creator of the transaction
+        payer: TransactionSigner // The payer of the transaction
+        poolCreator: TransactionSigner // The pool creator of the transaction
     }
     partnerFirstBuyParam?: {
         // Optional partner first buy param
-        partner: PublicKey // The launchpad partner
-        receiver: PublicKey // The receiver of the transaction
-        buyAmount: BN // The amount of tokens to buy
-        minimumAmountOut: BN // The minimum amount of tokens to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        partner: TransactionSigner // The launchpad partner
+        receiver: Address // The receiver of the transaction
+        buyAmount: bigint // The amount of tokens to buy
+        minimumAmountOut: bigint // The minimum amount of tokens to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
     }
     creatorFirstBuyParam?: {
         // Optional creator first buy param
-        creator: PublicKey // The pool creator
-        receiver: PublicKey // The receiver of the transaction
-        buyAmount: BN // The amount of tokens to buy
-        minimumAmountOut: BN // The minimum amount of tokens to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        creator: TransactionSigner // The pool creator
+        receiver: Address // The receiver of the transaction
+        buyAmount: bigint // The amount of tokens to buy
+        minimumAmountOut: bigint // The minimum amount of tokens to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
     }
 }
 ```
 
 **Returns**
 
-A single transaction containing pool creation and optional partner/creator first buy instructions. Partner and creator swap instructions are appended when their corresponding params are provided with `buyAmount > 0`.
+`{ instructions }` of a single transaction containing pool creation and optional partner/creator first buy instructions. Partner and creator swap instructions are appended when their corresponding params are provided with `buyAmount > 0`. Signers: `payer`, `baseMint`, `poolCreator`, and `partner` and `creator` when their swap instructions are included.
 
 **Example**
 
 ```typescript
-const creatorAmountIn = await prepareSwapAmountParam(
-    0.5,
-    NATIVE_MINT,
-    connection
-)
-const partnerAmountIn = await prepareSwapAmountParam(
-    0.1,
-    NATIVE_MINT,
-    connection
-)
+const creatorAmountIn = await prepareSwapAmountParam(0.5, NATIVE_MINT, rpc)
+const partnerAmountIn = await prepareSwapAmountParam(0.1, NATIVE_MINT, rpc)
 
-const transaction =
+const { instructions } =
     await client.creator.createPoolWithPartnerAndCreatorFirstBuy({
         createPoolParam: {
-            baseMint: new PublicKey('0987654321zyxwvutsrqponmlkjihgfedcba'),
-            config: new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
+            baseMint,
+            config: configAddress,
             name: 'Meteora',
             symbol: 'MET',
             uri: 'https://launch.meteora.ag/icons/logo.svg',
-            payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-            poolCreator: new PublicKey(
-                'boss1234567890abcdefghijklmnopqrstuvwxyz'
-            ),
+            payer,
+            poolCreator,
         },
         partnerFirstBuyParam: {
-            partner: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-            receiver: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+            partner,
+            receiver: partner.address,
             buyAmount: partnerAmountIn,
-            minimumAmountOut: new BN(1),
+            minimumAmountOut: 1n,
             referralTokenAccount: null,
         },
         creatorFirstBuyParam: {
-            creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-            receiver: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+            creator,
+            receiver: creator.address,
             buyAmount: creatorAmountIn,
-            minimumAmountOut: new BN(1),
+            minimumAmountOut: 1n,
             referralTokenAccount: null,
         },
     })
@@ -3816,7 +3987,7 @@ Creates a transfer-hook pool from an existing config and optionally appends part
 ```typescript
 createPoolWithPartnerAndCreatorFirstBuyWithTransferHook(
         params: CreatePoolWithPartnerAndCreatorFirstBuyWithTransferHookParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
@@ -3825,20 +3996,20 @@ createPoolWithPartnerAndCreatorFirstBuyWithTransferHook(
 interface CreatePoolWithPartnerAndCreatorFirstBuyWithTransferHookParams {
     createPoolParam: CreatePoolWithTransferHookParams
     partnerFirstBuyParam?: {
-        partner: PublicKey // The launchpad partner
-        receiver: PublicKey // The receiver of the transaction
-        buyAmount: BN // The quote token amount to spend
-        minimumAmountOut: BN // The minimum base token amount to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        partner: TransactionSigner // The launchpad partner
+        receiver: Address // The receiver of the transaction
+        buyAmount: bigint // The quote token amount to spend
+        minimumAmountOut: bigint // The minimum base token amount to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
         transferHookAccountsInfo: TransferHookAccountsInfo // The slice info for transferHookAccounts
         transferHookAccounts: AccountMeta[] // The transfer-hook remaining accounts for the base mint
     }
     creatorFirstBuyParam?: {
-        creator: PublicKey // The pool creator
-        receiver: PublicKey // The receiver of the transaction
-        buyAmount: BN // The quote token amount to spend
-        minimumAmountOut: BN // The minimum base token amount to receive
-        referralTokenAccount: PublicKey | null // The referral token account (optional)
+        creator: TransactionSigner // The pool creator
+        receiver: Address // The receiver of the transaction
+        buyAmount: bigint // The quote token amount to spend
+        minimumAmountOut: bigint // The minimum base token amount to receive
+        referralTokenAccount: Address | null // The referral token account (optional)
         transferHookAccountsInfo: TransferHookAccountsInfo // The slice info for transferHookAccounts
         transferHookAccounts: AccountMeta[] // The transfer-hook remaining accounts for the base mint
     }
@@ -3847,39 +4018,31 @@ interface CreatePoolWithPartnerAndCreatorFirstBuyWithTransferHookParams {
 
 **Returns**
 
-A single transaction containing transfer-hook pool creation and optional partner/creator first buy instructions. Partner and creator swap instructions are appended when their corresponding params are provided with `buyAmount > 0`.
+`{ instructions }` of a single transaction containing transfer-hook pool creation and optional partner/creator first buy instructions. Partner and creator swap instructions are appended when their corresponding params are provided with `buyAmount > 0`. Signers: `payer`, `baseMint`, `poolCreator`, and `partner` and `creator` when their swap instructions are included.
 
 **Example**
 
 ```typescript
-const creatorAmountIn = await prepareSwapAmountParam(
-    0.5,
-    NATIVE_MINT,
-    connection
-)
-const partnerAmountIn = await prepareSwapAmountParam(
-    0.1,
-    NATIVE_MINT,
-    connection
-)
+const creatorAmountIn = await prepareSwapAmountParam(0.5, NATIVE_MINT, rpc)
+const partnerAmountIn = await prepareSwapAmountParam(0.1, NATIVE_MINT, rpc)
 
-const transaction =
+const { instructions } =
     await client.creator.createPoolWithPartnerAndCreatorFirstBuyWithTransferHook(
         {
             createPoolParam: {
-                baseMint: baseMintKeypair.publicKey,
+                baseMint: baseMintKeypair,
                 config: configAddress,
                 name: 'Meteora',
                 symbol: 'MET',
                 uri: 'https://launch.meteora.ag/icons/logo.svg',
-                payer: poolCreator.publicKey,
-                poolCreator: poolCreator.publicKey,
+                payer: poolCreator,
+                poolCreator,
             },
             partnerFirstBuyParam: {
-                partner: partner.publicKey,
-                receiver: partner.publicKey,
+                partner,
+                receiver: partner.address,
                 buyAmount: partnerAmountIn,
-                minimumAmountOut: new BN(1),
+                minimumAmountOut: 1n,
                 referralTokenAccount: null,
                 // the hook's accounts for baseMint, as AccountMeta[]
                 transferHookAccounts,
@@ -3893,10 +4056,10 @@ const transaction =
                 },
             },
             creatorFirstBuyParam: {
-                creator: poolCreator.publicKey,
-                receiver: poolCreator.publicKey,
+                creator: poolCreator,
+                receiver: poolCreator.address,
                 buyAmount: creatorAmountIn,
-                minimumAmountOut: new BN(1),
+                minimumAmountOut: 1n,
                 referralTokenAccount: null,
                 // the hook's accounts for baseMint, as AccountMeta[]
                 transferHookAccounts,
@@ -3932,36 +4095,36 @@ Creates a new pool metadata account.
 ```typescript
 createPoolMetadata(
         params: CreateVirtualPoolMetadataParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreateVirtualPoolMetadataParams {
-    virtualPool: PublicKey // The virtual pool address
+    virtualPool: Address // The virtual pool address
     name: string // The name of the pool
     website: string // The website of the pool
     logo: string // The logo of the pool
-    creator: PublicKey // The creator of the pool
-    payer: PublicKey // The payer of the transaction
+    creator: TransactionSigner // The creator of the pool
+    payer: TransactionSigner // The payer of the transaction
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.createPoolMetadata({
-    virtualPool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.createPoolMetadata({
+    virtualPool: poolAddress,
+    creator,
     name: 'Meteora',
     website: 'https://launch.meteora.ag',
     logo: 'https://launch.meteora.ag/icons/logo.svg',
-    payer: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+    payer,
 })
 ```
 
@@ -3976,36 +4139,36 @@ Claims a creator trading fee. If your pool's config key has `creatorTradingFeePe
 ```typescript
 claimCreatorTradingFee(
         params: ClaimCreatorTradingFeeParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimCreatorTradingFeeParams {
-    creator: PublicKey // The creator of the pool
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    maxBaseAmount: BN // The maximum amount of base tokens to claim
-    maxQuoteAmount: BN // The maximum amount of quote tokens to claim
-    receiver?: PublicKey // The wallet that will receive the tokens. Defaults to creator
+    creator: TransactionSigner // The creator of the pool
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    maxBaseAmount: bigint // The maximum amount of base tokens to claim
+    maxQuoteAmount: bigint // The maximum amount of quote tokens to claim
+    receiver?: Address // The wallet that will receive the tokens. Defaults to creator
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.claimCreatorTradingFee({
-    creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    payer: new PublicKey('payer1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    maxBaseAmount: new BN(1000000000),
-    maxQuoteAmount: new BN(1000000000),
-    receiver: new PublicKey('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.claimCreatorTradingFee({
+    creator,
+    payer,
+    pool: poolAddress,
+    maxBaseAmount: 1000000000n,
+    maxQuoteAmount: 1000000000n,
+    receiver: receiver.address,
 })
 ```
 
@@ -4027,36 +4190,36 @@ Claims a creator trading fee. If your pool's config key has `creatorTradingFeePe
 ```typescript
 claimCreatorTradingFeeToReceiver(
         params: ClaimCreatorTradingFeeToReceiverParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimCreatorTradingFeeToReceiverParams {
-    creator: PublicKey // The creator of the pool
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    maxBaseAmount: BN // The maximum amount of base tokens to claim
-    maxQuoteAmount: BN // The maximum amount of quote tokens to claim
-    receiver: PublicKey // The wallet that will receive the tokens
+    creator: TransactionSigner // The creator of the pool
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    maxBaseAmount: bigint // The maximum amount of base tokens to claim
+    maxQuoteAmount: bigint // The maximum amount of quote tokens to claim
+    receiver: Address // The wallet that will receive the tokens
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.claimCreatorTradingFeeToReceiver({
-    creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    payer: new PublicKey('payer1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    maxBaseAmount: new BN(1000000000),
-    maxQuoteAmount: new BN(1000000000),
-    receiver: new PublicKey('receiver1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.claimCreatorTradingFeeToReceiver({
+    creator,
+    payer,
+    pool: poolAddress,
+    maxBaseAmount: 1000000000n,
+    maxQuoteAmount: 1000000000n,
+    receiver: receiver.address,
 })
 ```
 
@@ -4079,36 +4242,36 @@ Claims creator trading fees from a transfer-hook pool. This is the transfer-hook
 ```typescript
 claimCreatorTradingFee2(
         params: ClaimCreatorTradingFeeToReceiverParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface ClaimCreatorTradingFeeToReceiverParams {
-    creator: PublicKey // The creator of the pool
-    payer: PublicKey // The payer of the transaction
-    pool: PublicKey // The pool address
-    maxBaseAmount: BN // The maximum amount of base tokens to claim
-    maxQuoteAmount: BN // The maximum amount of quote tokens to claim
-    receiver: PublicKey // The wallet that will receive the tokens
+    creator: TransactionSigner // The creator of the pool
+    payer: TransactionSigner // The payer of the transaction
+    pool: Address // The pool address
+    maxBaseAmount: bigint // The maximum amount of base tokens to claim
+    maxQuoteAmount: bigint // The maximum amount of quote tokens to claim
+    receiver: Address // The wallet that will receive the tokens
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.claimCreatorTradingFee2({
-    creator: creator.publicKey,
-    payer: payer.publicKey,
+const { instructions } = await client.creator.claimCreatorTradingFee2({
+    creator,
+    payer,
     pool: poolAddress,
-    maxBaseAmount: new BN(1000000000),
-    maxQuoteAmount: new BN(1000000000),
-    receiver: receiver.publicKey,
+    maxBaseAmount: 1000000000n,
+    maxQuoteAmount: 1000000000n,
+    receiver: receiver.address,
 })
 ```
 
@@ -4130,28 +4293,28 @@ Withdraws surplus tokens from the pool.
 ```typescript
 creatorWithdrawSurplus(
         params: CreatorWithdrawSurplusParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface CreatorWithdrawSurplusParams {
-    creator: PublicKey // The creator of the pool
-    pool: PublicKey // The pool address
+    creator: TransactionSigner // The creator of the pool
+    pool: Address // The pool address
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `creator`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.creatorWithdrawSurplus({
-    creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
+const { instructions } = await client.creator.creatorWithdrawSurplus({
+    creator,
+    pool: poolAddress,
 })
 ```
 
@@ -4170,28 +4333,28 @@ Withdraws the creator's migration fee from the pool.
 ```typescript
 creatorWithdrawMigrationFee(
         params: WithdrawMigrationFeeParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface WithdrawMigrationFeeParams {
-    pool: PublicKey // The pool address
-    sender: PublicKey // The wallet that will claim the fee
+    pool: Address // The pool address
+    sender: TransactionSigner // The wallet that will claim the fee
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `sender`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.creatorWithdrawMigrationFee({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    sender: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.creatorWithdrawMigrationFee({
+    pool: poolAddress,
+    sender,
 })
 ```
 
@@ -4210,30 +4373,30 @@ Transfers the pool creator to a new wallet.
 ```typescript
 transferPoolCreator(
         params: TransferPoolCreatorParams
-    ): Promise<Transaction>
+    ): Promise<{ instructions: Instruction[] }>
 ```
 
 **Parameters**
 
 ```typescript
 interface TransferPoolCreatorParams {
-    pool: PublicKey // The pool address
-    creator: PublicKey // The current creator of the pool
-    newCreator: PublicKey // The new creator of the pool
+    pool: Address // The pool address
+    creator: TransactionSigner // The current creator of the pool
+    newCreator: Address // The new creator of the pool
 }
 ```
 
 **Returns**
 
-- A transaction that can be signed and sent to the network.
+- `{ instructions }`. Signer: `creator`.
 
 **Example**
 
 ```typescript
-const transaction = await client.creator.transferPoolCreator({
-    pool: new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    creator: new PublicKey('boss1234567890abcdefghijklmnopqrstuvwxyz'),
-    newCreator: new PublicKey('newCreator1234567890abcdefghijklmnopqrstuvwxyz'),
+const { instructions } = await client.creator.transferPoolCreator({
+    pool: poolAddress,
+    creator,
+    newCreator,
 })
 ```
 
@@ -4253,14 +4416,14 @@ Gets all details about the config.
 
 ```typescript
 getPoolConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<PoolConfig | null>
 ```
 
 **Parameters**
 
 ```typescript
-configAddress: PublicKey | string // The address of the config key
+configAddress: Address // The address of the config key
 ```
 
 **Returns**
@@ -4306,14 +4469,14 @@ Retrieves all configs whose `feeClaimer` is a specific wallet.
 
 ```typescript
 getPoolConfigsByOwner(
-        owner: PublicKey | string
+        owner: Address
     ): Promise<ProgramAccount<PoolConfig>[]>
 ```
 
 **Parameters**
 
 ```typescript
-owner: PublicKey | string // The wallet address, matched against the config's feeClaimer
+owner: Address // The wallet address, matched against the config's feeClaimer
 ```
 
 **Returns**
@@ -4324,7 +4487,7 @@ owner: PublicKey | string // The wallet address, matched against the config's fe
 **Example**
 
 ```typescript
-const configs = await client.state.getPoolConfigsByOwner(wallet.publicKey)
+const configs = await client.state.getPoolConfigsByOwner(wallet.address)
 ```
 
 ---
@@ -4337,14 +4500,14 @@ Gets the details of a specific pool.
 
 ```typescript
 getPool(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<VirtualPool | null>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4353,36 +4516,37 @@ poolAddress: PublicKey | string // The address of the pool
 
 ```typescript
 type VolatilityTracker = {
-    lastUpdateTimestamp: BN
-    padding: number[]
-    sqrtPriceReference: BN
-    volatilityAccumulator: BN
-    volatilityReference: BN
+    lastUpdateTimestamp: bigint
+    padding: ReadonlyUint8Array
+    sqrtPriceReference: bigint
+    volatilityAccumulator: bigint
+    volatilityReference: bigint
 }
 
 type Metrics = {
-    totalProtocolBaseFee: BN
-    totalProtocolQuoteFee: BN
-    totalTradingBaseFee: BN
-    totalTradingQuoteFee: BN
+    totalProtocolBaseFee: bigint
+    totalProtocolQuoteFee: bigint
+    totalTradingBaseFee: bigint
+    totalTradingQuoteFee: bigint
 }
 
 type VirtualPool = {
+    discriminator: ReadonlyUint8Array
     poolState: {
         volatilityTracker: VolatilityTracker
-        config: PublicKey
-        creator: PublicKey
-        baseMint: PublicKey
-        baseVault: PublicKey
-        quoteVault: PublicKey
-        baseReserve: BN
-        quoteReserve: BN
-        protocolBaseFee: BN
-        protocolQuoteFee: BN
-        partnerBaseFee: BN
-        partnerQuoteFee: BN
-        sqrtPrice: BN
-        activationPoint: BN
+        config: Address
+        creator: Address
+        baseMint: Address
+        baseVault: Address
+        quoteVault: Address
+        baseReserve: bigint
+        quoteReserve: bigint
+        protocolBaseFee: bigint
+        protocolQuoteFee: bigint
+        partnerBaseFee: bigint
+        partnerQuoteFee: bigint
+        sqrtPrice: bigint
+        activationPoint: bigint
         poolType: number
         isMigrated: number
         isPartnerWithdrawSurplus: number
@@ -4392,15 +4556,15 @@ type VirtualPool = {
         isCreatorWithdrawSurplus: number
         migrationFeeWithdrawStatus: number
         metrics: Metrics
-        finishCurveTimestamp: BN
-        creatorBaseFee: BN
-        creatorQuoteFee: BN
+        finishCurveTimestamp: bigint
+        creatorBaseFee: bigint
+        creatorQuoteFee: bigint
         legacyCreationFeeBits: number
         creationFeeBits: number
         hasSwap: number
         protocolLiquidityMigrationFeeBps: number
-        protocolMigrationBaseFeeAmount: BN
-        protocolMigrationQuoteFeeAmount: BN
+        protocolMigrationBaseFeeAmount: bigint
+        protocolMigrationQuoteFeeAmount: bigint
         // plus padding fields
     }
 }
@@ -4445,14 +4609,14 @@ Retrieves all pools by config key address.
 
 ```typescript
 getPoolsByConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<ProgramAccount<VirtualPool>[]>
 ```
 
 **Parameters**
 
 ```typescript
-configAddress: PublicKey | string // The address of the config key
+configAddress: Address // The address of the config key
 ```
 
 **Returns**
@@ -4476,14 +4640,14 @@ Retrieves all pools by creator address.
 
 ```typescript
 getPoolsByCreator(
-        creatorAddress: PublicKey | string
+        creatorAddress: Address
     ): Promise<ProgramAccount<VirtualPool>[]>
 ```
 
 **Parameters**
 
 ```typescript
-creatorAddress: PublicKey | string // The address of the creator
+creatorAddress: Address // The address of the creator
 ```
 
 **Returns**
@@ -4507,14 +4671,14 @@ Gets the pool by base mint.
 
 ```typescript
 getPoolByBaseMint(
-        baseMint: PublicKey | string
+        baseMint: Address
     ): Promise<ProgramAccount<VirtualPool> | null>
 ```
 
 **Parameters**
 
 ```typescript
-baseMint: PublicKey | string // The address of the base mint
+baseMint: Address // The address of the base mint
 ```
 
 **Returns**
@@ -4538,19 +4702,19 @@ Gets the migration quote threshold for a specific pool.
 
 ```typescript
 getPoolMigrationQuoteThreshold(
-        poolAddress: PublicKey | string
-    ): Promise<BN>
+        poolAddress: Address
+    ): Promise<bigint>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
 
-- A `BN` object representing the migration quote threshold.
+- A `bigint` representing the migration quote threshold.
 
 **Example**
 
@@ -4568,14 +4732,14 @@ Gets the progress of the curve by comparing current quote reserve to migration t
 
 ```typescript
 getPoolQuoteTokenCurveProgress(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<number>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4598,14 +4762,14 @@ Gets the progress of the curve based on base tokens sold relative to total base 
 
 ```typescript
 getPoolBaseTokenCurveProgress(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<number>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4629,14 +4793,14 @@ const progress = await client.state.getPoolBaseTokenCurveProgress(poolAddress)
 
 ```typescript
 getPoolMetadata(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<VirtualPoolMetadata | null>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4645,8 +4809,9 @@ poolAddress: PublicKey | string // The address of the pool
 
 ```typescript
 type VirtualPoolMetadata = {
-    virtualPool: PublicKey
-    padding: BN[]
+    discriminator: ReadonlyUint8Array
+    virtualPool: Address
+    padding: bigint[]
     name: string
     website: string
     logo: string
@@ -4669,14 +4834,14 @@ Gets the metadata for a specific partner.
 
 ```typescript
 getPartnerMetadata(
-        partnerAddress: PublicKey | string
+        partnerAddress: Address
     ): Promise<PartnerMetadata | null>
 ```
 
 **Parameters**
 
 ```typescript
-partnerAddress: PublicKey | string // The partner's fee claimer address
+partnerAddress: Address // The partner's fee claimer address
 ```
 
 **Returns**
@@ -4685,8 +4850,9 @@ partnerAddress: PublicKey | string // The partner's fee claimer address
 
 ```typescript
 type PartnerMetadata = {
-    feeClaimer: PublicKey
-    padding: BN[]
+    discriminator: ReadonlyUint8Array
+    feeClaimer: Address
+    padding: bigint[]
     name: string
     website: string
     logo: string
@@ -4696,7 +4862,7 @@ type PartnerMetadata = {
 **Example**
 
 ```typescript
-const metadata = await client.state.getPartnerMetadata(wallet.publicKey)
+const metadata = await client.state.getPartnerMetadata(wallet.address)
 ```
 
 ---
@@ -4709,14 +4875,14 @@ Gets the DAMM V1 migration metadata for a specific pool.
 
 ```typescript
 getDammV1MigrationMetadata(
-        poolAddress: PublicKey
+        poolAddress: Address
     ): Promise<MeteoraDammMigrationMetadata | null>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey // The address of the DBC pool
+poolAddress: Address // The address of the DBC pool
 ```
 
 **Returns**
@@ -4725,19 +4891,21 @@ A `MeteoraDammMigrationMetadata` object containing the DAMM V1 migration metadat
 
 ```typescript
 type MeteoraDammMigrationMetadata = {
-    virtualPool: PublicKey
-    padding0: number | number[]
-    partner: PublicKey
-    lpMint: PublicKey
-    partnerLockedLiquidity: BN
-    partnerLiquidity: BN
-    creatorLockedLiquidity: BN
-    creatorLiquidity: BN
+    discriminator: ReadonlyUint8Array
+    virtualPool: Address
+    padding0: ReadonlyUint8Array
+    partner: Address
+    lpMint: Address
+    partnerLockedLiquidity: bigint
+    partnerLiquidity: bigint
+    creatorLockedLiquidity: bigint
+    creatorLiquidity: bigint
+    padding1: number
     creatorLockedStatus: number
     partnerLockedStatus: number
     creatorClaimStatus: number
     partnerClaimStatus: number
-    padding: number[]
+    padding: ReadonlyUint8Array
 }
 ```
 
@@ -4757,14 +4925,14 @@ Fetches the DBC token badge for a mint, if one exists.
 
 ```typescript
 getTokenBadge(
-        tokenMint: PublicKey | string
+        tokenMint: Address
     ): Promise<TokenBadge | null>
 ```
 
 **Parameters**
 
 ```typescript
-tokenMint: PublicKey | string // The quote mint whose badge should be fetched
+tokenMint: Address // The quote mint whose badge should be fetched
 ```
 
 **Returns**
@@ -4773,8 +4941,9 @@ tokenMint: PublicKey | string // The quote mint whose badge should be fetched
 
 ```typescript
 type TokenBadge = {
-    tokenMint: PublicKey
-    padding: number[]
+    discriminator: ReadonlyUint8Array
+    tokenMint: Address
+    padding: ReadonlyUint8Array
 }
 ```
 
@@ -4794,14 +4963,14 @@ Checks whether a config account is a transfer-hook config.
 
 ```typescript
 isTransferHookConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<boolean>
 ```
 
 **Parameters**
 
 ```typescript
-configAddress: PublicKey | string // The address of the config account
+configAddress: Address // The address of the config account
 ```
 
 **Returns**
@@ -4825,14 +4994,14 @@ Checks whether a pool account is a transfer-hook pool.
 
 ```typescript
 isTransferHookPool(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<boolean>
 ```
 
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey | string // The address of the pool account
+poolAddress: Address // The address of the pool account
 ```
 
 **Returns**
@@ -4855,14 +5024,14 @@ Fetches a transfer-hook config account, including its transfer hook program.
 
 ```typescript
 getConfigWithTransferHook(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<ConfigWithTransferHook | null>
 ```
 
 **Parameters**
 
 ```typescript
-configAddress: PublicKey | string // The address of the transfer-hook config account
+configAddress: Address // The address of the transfer-hook config account
 ```
 
 **Returns**
@@ -4885,16 +5054,16 @@ Gets the fee metrics for a specific pool.
 **Function**
 
 ```typescript
-getPoolFeeMetrics(poolAddress: PublicKey | string): Promise<{
+getPoolFeeMetrics(poolAddress: Address): Promise<{
         current: {
-            partnerBaseFee: BN
-            partnerQuoteFee: BN
-            creatorBaseFee: BN
-            creatorQuoteFee: BN
+            partnerBaseFee: bigint
+            partnerQuoteFee: bigint
+            creatorBaseFee: bigint
+            creatorQuoteFee: bigint
         }
         total: {
-            totalTradingBaseFee: BN
-            totalTradingQuoteFee: BN
+            totalTradingBaseFee: bigint
+            totalTradingQuoteFee: bigint
         }
     }>
 ```
@@ -4902,7 +5071,7 @@ getPoolFeeMetrics(poolAddress: PublicKey | string): Promise<{
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4912,14 +5081,14 @@ poolAddress: PublicKey // The address of the pool
 ```typescript
 {
     current: {
-        partnerBaseFee: BN
-        partnerQuoteFee: BN
-        creatorBaseFee: BN
-        creatorQuoteFee: BN
+        partnerBaseFee: bigint
+        partnerQuoteFee: bigint
+        creatorBaseFee: bigint
+        creatorQuoteFee: bigint
     }
     total: {
-        totalTradingBaseFee: BN
-        totalTradingQuoteFee: BN
+        totalTradingBaseFee: bigint
+        totalTradingQuoteFee: bigint
     }
 }
 ```
@@ -4939,22 +5108,22 @@ Gets the fee breakdown for a specific pool.
 **Function**
 
 ```typescript
-getPoolFeeBreakdown(poolAddress: PublicKey | string): Promise<{
+getPoolFeeBreakdown(poolAddress: Address): Promise<{
         creator: {
-            unclaimedBaseFee: BN
-            unclaimedQuoteFee: BN
-            claimedBaseFee: BN
-            claimedQuoteFee: BN
-            totalBaseFee: BN
-            totalQuoteFee: BN
+            unclaimedBaseFee: bigint
+            unclaimedQuoteFee: bigint
+            claimedBaseFee: bigint
+            claimedQuoteFee: bigint
+            totalBaseFee: bigint
+            totalQuoteFee: bigint
         }
         partner: {
-            unclaimedBaseFee: BN
-            unclaimedQuoteFee: BN
-            claimedBaseFee: BN
-            claimedQuoteFee: BN
-            totalBaseFee: BN
-            totalQuoteFee: BN
+            unclaimedBaseFee: bigint
+            unclaimedQuoteFee: bigint
+            claimedBaseFee: bigint
+            claimedQuoteFee: bigint
+            totalBaseFee: bigint
+            totalQuoteFee: bigint
         }
     }>
 ```
@@ -4962,7 +5131,7 @@ getPoolFeeBreakdown(poolAddress: PublicKey | string): Promise<{
 **Parameters**
 
 ```typescript
-poolAddress: PublicKey // The address of the pool
+poolAddress: Address // The address of the pool
 ```
 
 **Returns**
@@ -4972,20 +5141,20 @@ poolAddress: PublicKey // The address of the pool
 ```typescript
 {
     creator: {
-        unclaimedBaseFee: BN
-        unclaimedQuoteFee: BN
-        claimedBaseFee: BN
-        claimedQuoteFee: BN
-        totalBaseFee: BN
-        totalQuoteFee: BN
+        unclaimedBaseFee: bigint
+        unclaimedQuoteFee: bigint
+        claimedBaseFee: bigint
+        claimedQuoteFee: bigint
+        totalBaseFee: bigint
+        totalQuoteFee: bigint
     }
     partner: {
-        unclaimedBaseFee: BN
-        unclaimedQuoteFee: BN
-        claimedBaseFee: BN
-        claimedQuoteFee: BN
-        totalBaseFee: BN
-        totalQuoteFee: BN
+        unclaimedBaseFee: bigint
+        unclaimedQuoteFee: bigint
+        claimedBaseFee: bigint
+        claimedQuoteFee: bigint
+        totalBaseFee: bigint
+        totalQuoteFee: bigint
     }
 }
 ```
@@ -5006,14 +5175,14 @@ Gets all fees for pools linked to a specific config key.
 
 ```typescript
 getPoolsFeesByConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<PoolFeeSummary[]>
 ```
 
 **Parameters**
 
 ```typescript
-configAddress: PublicKey // The address of the pool config
+configAddress: Address // The address of the pool config
 ```
 
 **Returns**
@@ -5022,13 +5191,13 @@ configAddress: PublicKey // The address of the pool config
 
 ```typescript
 type PoolFeeSummary = {
-    poolAddress: PublicKey
-    partnerBaseFee: BN
-    partnerQuoteFee: BN
-    creatorBaseFee: BN
-    creatorQuoteFee: BN
-    totalTradingBaseFee: BN
-    totalTradingQuoteFee: BN
+    poolAddress: Address
+    partnerBaseFee: bigint
+    partnerQuoteFee: bigint
+    creatorBaseFee: bigint
+    creatorQuoteFee: bigint
+    totalTradingBaseFee: bigint
+    totalTradingQuoteFee: bigint
 }
 ```
 
@@ -5048,14 +5217,14 @@ Gets all fees for pools linked to a specific creator.
 
 ```typescript
 getPoolsFeesByCreator(
-        creatorAddress: PublicKey | string
+        creatorAddress: Address
     ): Promise<PoolFeeSummary[]>
 ```
 
 **Parameters**
 
 ```typescript
-creatorAddress: PublicKey // The address of the creator
+creatorAddress: Address // The address of the creator
 ```
 
 **Returns**
@@ -5064,13 +5233,13 @@ creatorAddress: PublicKey // The address of the creator
 
 ```typescript
 type PoolFeeSummary = {
-    poolAddress: PublicKey
-    partnerBaseFee: BN
-    partnerQuoteFee: BN
-    creatorBaseFee: BN
-    creatorQuoteFee: BN
-    totalTradingBaseFee: BN
-    totalTradingQuoteFee: BN
+    poolAddress: Address
+    partnerBaseFee: bigint
+    partnerQuoteFee: bigint
+    creatorBaseFee: bigint
+    creatorQuoteFee: bigint
+    totalTradingBaseFee: bigint
+    totalTradingQuoteFee: bigint
 }
 ```
 
@@ -5089,7 +5258,7 @@ Fetch a config and say which account variant holds it.
 **Function**
 
 ```typescript
-getPoolConfigWithKind(configAddress: PublicKey | string): Promise<{
+getPoolConfigWithKind(configAddress: Address): Promise<{
         poolConfig: PoolConfig
         transferHookConfig: ConfigWithTransferHook | null
     } | null>
@@ -5104,7 +5273,7 @@ Fetch a pool and say whether it is the transfer-hook variant.
 **Function**
 
 ```typescript
-getPoolWithKind(poolAddress: PublicKey | string): Promise<{
+getPoolWithKind(poolAddress: Address): Promise<{
         virtualPool: VirtualPool
         isTransferHookPool: boolean
     } | null>
@@ -5119,11 +5288,11 @@ The surplus split the program pays on partnerWithdrawSurplus and creatorWithdraw
 **Function**
 
 ```typescript
-getPoolSurplus(poolAddress: PublicKey | string): Promise<{
-        total: BN
-        partner: BN
-        creator: BN
-        protocol: BN
+getPoolSurplus(poolAddress: Address): Promise<{
+        total: bigint
+        partner: bigint
+        creator: bigint
+        protocol: bigint
         partnerWithdrawn: boolean
         creatorWithdrawn: boolean
     }>
@@ -5141,18 +5310,18 @@ Derives the address of a Dynamic Bonding Curve pool.
 
 ```typescript
 function deriveDbcPoolAddress(
-    quoteMint: PublicKey,
-    baseMint: PublicKey,
-    config: PublicKey
-): PublicKey
+    quoteMint: Address,
+    baseMint: Address,
+    config: Address
+): Promise<Address>
 ```
 
 **Parameters**
 
 ```typescript
-quoteMint: PublicKey // The quote mint
-baseMint: PublicKey // The base mint
-config: PublicKey // The config
+quoteMint: Address // The quote mint
+baseMint: Address // The base mint
+config: Address // The config
 ```
 
 **Returns**
@@ -5162,10 +5331,10 @@ config: PublicKey // The config
 **Example**
 
 ```typescript
-const dbcPoolAddress = deriveDbcPoolAddress(
-    new PublicKey('abcdefghijklmnopqrstuvwxyz1234567890'),
-    new PublicKey('1234567890abcdefghijklmnopqrstuvwxyz'),
-    new PublicKey('config1234567890abcdefghijklmnopqrstuvwxyz')
+const dbcPoolAddress = await deriveDbcPoolAddress(
+    address('abcdefghijklmnopqrstuvwxyz1234567890'),
+    address('1234567890abcdefghijklmnopqrstuvwxyz'),
+    address('config1234567890abcdefghijklmnopqrstuvwxyz')
 )
 ```
 
@@ -5179,18 +5348,18 @@ Derives the address of a DAMM V1 pool.
 
 ```typescript
 function deriveDammV1PoolAddress(
-    config: PublicKey,
-    tokenAMint: PublicKey,
-    tokenBMint: PublicKey
-): PublicKey
+    config: Address,
+    tokenAMint: Address,
+    tokenBMint: Address
+): Promise<Address>
 ```
 
 **Parameters**
 
 ```typescript
-config: PublicKey // The DAMM V1 graduation config key (retrievable from the README.md)
-tokenAMint: PublicKey // The A token mint
-tokenBMint: PublicKey // The B token mint
+config: Address // The DAMM V1 graduation config key (retrievable from the README.md)
+tokenAMint: Address // The A token mint
+tokenBMint: Address // The B token mint
 ```
 
 **Returns**
@@ -5203,10 +5372,10 @@ tokenBMint: PublicKey // The B token mint
 const poolConfig = await client.state.getPoolConfig(configAddress)
 if (!poolConfig) throw new Error('Config not found')
 
-const dammV1PoolAddress = deriveDammV1PoolAddress(
+const dammV1PoolAddress = await deriveDammV1PoolAddress(
     DAMM_V1_MIGRATION_FEE_ADDRESS[poolConfig.migrationFeeOption],
-    new PublicKey('tokenA1234567890abcdefghijklmnopqrstuvwxyz'),
-    new PublicKey('tokenB1234567890abcdefghijklmnopqrstuvwxyz')
+    address('tokenA1234567890abcdefghijklmnopqrstuvwxyz'),
+    address('tokenB1234567890abcdefghijklmnopqrstuvwxyz')
 )
 ```
 
@@ -5220,18 +5389,18 @@ Derives the address of a DAMM V2 pool.
 
 ```typescript
 function deriveDammV2PoolAddress(
-    config: PublicKey,
-    tokenAMint: PublicKey,
-    tokenBMint: PublicKey
-): PublicKey
+    config: Address,
+    tokenAMint: Address,
+    tokenBMint: Address
+): Promise<Address>
 ```
 
 **Parameters**
 
 ```typescript
-config: PublicKey // The DAMM V2 graduation config key (retrievable from the README.md)
-tokenAMint: PublicKey // The A token mint
-tokenBMint: PublicKey // The B token mint
+config: Address // The DAMM V2 graduation config key (retrievable from the README.md)
+tokenAMint: Address // The A token mint
+tokenBMint: Address // The B token mint
 ```
 
 **Returns**
@@ -5244,10 +5413,10 @@ tokenBMint: PublicKey // The B token mint
 const poolConfig = await client.state.getPoolConfig(configAddress)
 if (!poolConfig) throw new Error('Config not found')
 
-const dammV2PoolAddress = deriveDammV2PoolAddress(
+const dammV2PoolAddress = await deriveDammV2PoolAddress(
     DAMM_V2_MIGRATION_FEE_ADDRESS[poolConfig.migrationFeeOption],
-    new PublicKey('tokenA1234567890abcdefghijklmnopqrstuvwxyz'),
-    new PublicKey('tokenB1234567890abcdefghijklmnopqrstuvwxyz')
+    address('tokenA1234567890abcdefghijklmnopqrstuvwxyz'),
+    address('tokenB1234567890abcdefghijklmnopqrstuvwxyz')
 )
 ```
 
@@ -5260,14 +5429,17 @@ Derives the address of a DBC token vault.
 **Function**
 
 ```typescript
-function deriveDbcTokenVaultAddress(pool: PublicKey, mint: PublicKey): PublicKey
+function deriveDbcTokenVaultAddress(
+    pool: Address,
+    mint: Address
+): Promise<Address>
 ```
 
 **Parameters**
 
 ```typescript
-pool: PublicKey // The pool address
-mint: PublicKey // The mint address
+pool: Address // The pool address
+mint: Address // The mint address
 ```
 
 **Returns**
@@ -5277,9 +5449,9 @@ mint: PublicKey // The mint address
 **Example**
 
 ```typescript
-const dbcTokenVaultAddress = deriveDbcTokenVaultAddress(
-    new PublicKey('pool1234567890abcdefghijklmnopqrstuvwxyz'),
-    new PublicKey('token1234567890abcdefghijklmnopqrstuvwxyz')
+const dbcTokenVaultAddress = await deriveDbcTokenVaultAddress(
+    address('pool1234567890abcdefghijklmnopqrstuvwxyz'),
+    address('token1234567890abcdefghijklmnopqrstuvwxyz')
 )
 ```
 
@@ -5292,13 +5464,13 @@ Derives the DBC token badge PDA for a mint. The SDK derives it for a quote mint 
 **Function**
 
 ```typescript
-function deriveTokenBadgeAddress(tokenMint: PublicKey): PublicKey
+function deriveTokenBadgeAddress(tokenMint: Address): Promise<Address>
 ```
 
 **Parameters**
 
 ```typescript
-tokenMint: PublicKey // The token mint
+tokenMint: Address // The token mint
 ```
 
 **Returns**
@@ -5308,7 +5480,7 @@ tokenMint: PublicKey // The token mint
 **Example**
 
 ```typescript
-const tokenBadge = deriveTokenBadgeAddress(quoteMint)
+const tokenBadge = await deriveTokenBadgeAddress(quoteMint)
 const badgeAccount = await client.state.getTokenBadge(quoteMint)
 ```
 
@@ -5322,9 +5494,9 @@ The current slot, or the block time of the current slot, depending on activation
 
 ```typescript
 function getCurrentPoint(
-    connection: Connection,
+    rpc: DbcRpc,
     activationType: ActivationType
-): Promise<BN>
+): Promise<bigint>
 ```
 
 ---
@@ -5338,24 +5510,9 @@ Convert a UI amount to lamports using the mint's on-chain decimals.
 ```typescript
 function prepareSwapAmountParam(
     amount: number,
-    mintAddress: PublicKey,
-    connection: Connection
-): Promise<BN>
-```
-
----
-
-### createDbcProgram
-
-An Anchor client for the DBC program.
-
-**Function**
-
-```typescript
-function createDbcProgram(
-    connection: Connection,
-    commitment: Commitment = 'confirmed'
-): Program<DynamicBondingCurve>
+    mintAddress: Address,
+    rpc: DbcRpc
+): Promise<bigint>
 ```
 
 ---
@@ -5367,7 +5524,7 @@ The base key the program uses for a pool's locker escrow.
 **Function**
 
 ```typescript
-function deriveBaseKeyForLocker(virtualPool: PublicKey): PublicKey
+function deriveBaseKeyForLocker(virtualPool: Address): Promise<Address>
 ```
 
 ---
@@ -5379,7 +5536,9 @@ The DAMM v1 migration metadata account of a pool.
 **Function**
 
 ```typescript
-function deriveDammV1MigrationMetadataAddress(virtualPool: PublicKey): PublicKey
+function deriveDammV1MigrationMetadataAddress(
+    virtualPool: Address
+): Promise<Address>
 ```
 
 ---
@@ -5391,7 +5550,7 @@ The event authority of the DBC program.
 **Function**
 
 ```typescript
-function deriveDbcEventAuthority(): PublicKey
+function deriveDbcEventAuthority(): Promise<Address>
 ```
 
 ---
@@ -5403,7 +5562,7 @@ The pool authority of the DBC program, which owns the pool vaults.
 **Function**
 
 ```typescript
-function deriveDbcPoolAuthority(): PublicKey
+function deriveDbcPoolAuthority(): Promise<Address>
 ```
 
 ---
@@ -5415,7 +5574,7 @@ The metadata account that `createPoolMetadata` creates for a pool.
 **Function**
 
 ```typescript
-function deriveDbcPoolMetadata(pool: PublicKey): PublicKey
+function deriveDbcPoolMetadata(pool: Address): Promise<Address>
 ```
 
 ---
@@ -5427,7 +5586,7 @@ The locker escrow for a base key, see deriveBaseKeyForLocker.
 **Function**
 
 ```typescript
-function deriveLockerEscrowAddress(base: PublicKey): PublicKey
+function deriveLockerEscrowAddress(base: Address): Promise<Address>
 ```
 
 ---
@@ -5439,7 +5598,7 @@ The metadata account that `createPartnerMetadata` creates for a fee claimer.
 **Function**
 
 ```typescript
-function derivePartnerMetadata(feeClaimer: PublicKey): PublicKey
+function derivePartnerMetadata(feeClaimer: Address): Promise<Address>
 ```
 
 ---
@@ -5451,7 +5610,7 @@ Remaining accounts for the optional DBC token badge (index 0).
 **Function**
 
 ```typescript
-function getTokenBadgeRemainingAccounts(tokenBadge?: PublicKey): AccountMeta[]
+function getTokenBadgeRemainingAccounts(tokenBadge?: Address): AccountMeta[]
 ```
 
 ---
@@ -5467,7 +5626,7 @@ function createSqrtPrices(
     prices: number[],
     tokenBaseDecimal: TokenDecimal,
     tokenQuoteDecimal: number
-): BN[]
+): bigint[]
 ```
 
 ---
@@ -5480,10 +5639,10 @@ Base tokens sold from sqrtStartPrice to sqrtMigrationPrice, rounded up per segme
 
 ```typescript
 function getBaseTokenForSwap(
-    sqrtStartPrice: BN,
-    sqrtMigrationPrice: BN,
+    sqrtStartPrice: bigint,
+    sqrtMigrationPrice: bigint,
     curve: Array<LiquidityDistributionParameters>
-): BN
+): bigint
 ```
 
 ---
@@ -5496,7 +5655,7 @@ Price of one base token in quote tokens: (sqrtPrice / 2^64)^2 \* 10^(baseDecimal
 
 ```typescript
 function getPriceFromSqrtPrice(
-    sqrtPrice: BN,
+    sqrtPrice: bigint,
     tokenBaseDecimal: TokenDecimal,
     tokenQuoteDecimal: number
 ): Decimal
@@ -5516,7 +5675,7 @@ function getSqrtPriceFromMarketCap(
     totalSupply: number,
     tokenBaseDecimal: number,
     tokenQuoteDecimal: number
-): BN
+): bigint
 ```
 
 ---
@@ -5532,7 +5691,7 @@ function getSqrtPriceFromPrice(
     price: string,
     tokenBaseDecimal: number,
     tokenQuoteDecimal: number
-): BN
+): bigint
 ```
 
 ---
@@ -5545,10 +5704,10 @@ Whether the rate limiter applies to a swap right now, for callers who build the 
 
 ```typescript
 function rateLimiterApplied(params: {
-    connection: Connection
+    rpc: DbcRpc
     baseFee: BaseFee
     activationType: ActivationType
-    activationPoint: BN
+    activationPoint: bigint
     swapBaseForQuote: boolean
 }): Promise<boolean>
 ```
@@ -5563,9 +5722,9 @@ The decoded quote mint, optional base mint and current epoch a swap quote needs.
 
 ```typescript
 function getSwapQuoteTransferFees(
-    connection: Connection,
+    rpc: DbcRpc,
     config: Pick<PoolConfig, 'quoteMint' | 'quoteTokenFlag'>,
-    options: { commitment?: Commitment; baseMint?: PublicKey } = {}
+    options: { baseMint?: Address } = {}
 ): Promise<QuoteTransferFees>
 ```
 
@@ -5573,9 +5732,9 @@ function getSwapQuoteTransferFees(
 
 ```typescript
 type QuoteTransferFees = {
-    currentEpoch?: number
-    baseMint?: Mint // decoded mint account, as returned by getMint
-    quoteMint?: Mint // decoded mint account, as returned by getMint
+    currentEpoch?: bigint
+    baseMint?: Account<Mint> // decoded mint account, as returned by fetchMint
+    quoteMint?: Account<Mint> // decoded mint account, as returned by fetchMint
     baseTransferFeeBasisPoints?: number
 }
 ```
@@ -5591,7 +5750,7 @@ The token program for a DBC token type or token flag.
 **Function**
 
 ```typescript
-function getTokenProgram(tokenType: TokenType): PublicKey
+function getTokenProgram(tokenType: TokenType): Address
 ```
 
 ---
@@ -5603,11 +5762,7 @@ The DBC token type of an existing mint, from the program that owns it.
 **Function**
 
 ```typescript
-function getTokenType(
-    connection: Connection,
-    tokenMint: PublicKey,
-    commitment: Commitment = 'confirmed'
-): Promise<TokenType>
+function getTokenType(rpc: DbcRpc, tokenMint: Address): Promise<TokenType>
 ```
 
 ---
@@ -5619,7 +5774,7 @@ Basis points in [0, 10_000] as a fee numerator over FEE_DENOMINATOR.
 **Function**
 
 ```typescript
-function bpsToFeeNumerator(bps: number): BN
+function bpsToFeeNumerator(bps: number): bigint
 ```
 
 ---
@@ -5634,7 +5789,7 @@ A UI amount in lamports, rounded down. The amount can be a `number`, a string or
 function convertToLamports(
     amount: number | string | Decimal,
     tokenDecimal: number
-): BN
+): bigint
 ```
 
 ---
@@ -5646,19 +5801,19 @@ A fee numerator over FEE_DENOMINATOR as basis points, rounded down.
 **Function**
 
 ```typescript
-function feeNumeratorToBps(feeNumerator: BN): number
+function feeNumeratorToBps(feeNumerator: bigint): number
 ```
 
 ---
 
-### fromDecimalToBN
+### fromDecimalToBigInt
 
-A Decimal as a BN, rounded down.
+A Decimal as a bigint, rounded down.
 
 **Function**
 
 ```typescript
-function fromDecimalToBN(value: Decimal): BN
+function fromDecimalToBigInt(value: Decimal): bigint
 ```
 
 ---
@@ -5697,10 +5852,10 @@ totalDuration: number // The total duration of the fee scheduler
 
 ```typescript
 type BaseFee = {
-    cliffFeeNumerator: BN
+    cliffFeeNumerator: bigint
     firstFactor: number
-    secondFactor: BN
-    thirdFactor: BN
+    secondFactor: bigint
+    thirdFactor: bigint
     baseFeeMode: BaseFeeMode
 }
 ```
@@ -5759,10 +5914,10 @@ activationType: ActivationType // The activation type
 
 ```typescript
 type BaseFee = {
-    cliffFeeNumerator: BN
+    cliffFeeNumerator: bigint
     firstFactor: number
-    secondFactor: BN
-    thirdFactor: BN
+    secondFactor: bigint
+    thirdFactor: bigint
     baseFeeMode: BaseFeeMode
 }
 ```
@@ -5817,7 +5972,7 @@ maxPriceChangeBps: number // The maximum price change in basis points
 ```typescript
 type DynamicFeeParameters = {
     binStep: number
-    binStepU128: BN
+    binStepU128: bigint
     filterPeriod: number
     decayPeriod: number
     reductionFactor: number
@@ -5868,11 +6023,11 @@ tokenBaseDecimal: TokenDecimal // The number of decimals for the base token
 
 ```typescript
 type LockedVestingParameters = {
-    amountPerPeriod: BN
-    cliffDurationFromMigrationTime: BN
-    frequency: BN
-    numberOfPeriod: BN
-    cliffUnlockAmount: BN
+    amountPerPeriod: bigint
+    cliffDurationFromMigrationTime: bigint
+    frequency: bigint
+    numberOfPeriod: bigint
+    cliffUnlockAmount: bigint
 }
 ```
 
@@ -5903,21 +6058,21 @@ Gets the quote reserve from the next sqrt price instead of getting from the pool
 
 ```typescript
 function getQuoteReserveFromNextSqrtPrice(
-    nextSqrtPrice: BN,
+    nextSqrtPrice: bigint,
     config: Pick<PoolConfig, 'curve' | 'sqrtStartPrice'>
-): BN
+): bigint
 ```
 
 **Parameters**
 
 ```typescript
-nextSqrtPrice: BN // The next sqrt price that you can fetch from swap cpi logs
+nextSqrtPrice: bigint // The next sqrt price that you can fetch from swap cpi logs
 config: PoolConfig // The pool config
 ```
 
 **Returns**
 
-- A `BN` object containing the calculated quote reserve.
+- A `bigint` containing the calculated quote reserve.
 
 **Example**
 
@@ -5926,7 +6081,7 @@ const poolConfig = await client.state.getPoolConfig(configAddress)
 if (!poolConfig) throw new Error('Config not found')
 
 const quoteReserve = getQuoteReserveFromNextSqrtPrice(
-    new BN('13663931917038696'),
+    13663931917038696n,
     poolConfig
 )
 ```
@@ -6023,13 +6178,13 @@ Split a migration quote threshold across the curve segments. A segment holds L \
 
 ```typescript
 function getCurveBreakdown(
-    migrationQuoteThreshold: BN,
-    sqrtStartPrice: BN,
+    migrationQuoteThreshold: bigint,
+    sqrtStartPrice: bigint,
     curve: Array<LiquidityDistributionParameters>
 ): {
-    segmentAmounts: BN[]
-    finalSqrtPrice: BN
-    totalAmount: BN
+    segmentAmounts: bigint[]
+    finalSqrtPrice: bigint
+    totalAmount: bigint
 }
 ```
 
@@ -6043,11 +6198,11 @@ Get the base token for migration
 
 ```typescript
 function getMigrationBaseToken(
-    migrationQuoteAmount: BN,
-    sqrtMigrationPrice: BN,
+    migrationQuoteAmount: bigint,
+    sqrtMigrationPrice: bigint,
     migrationOption: MigrationOption,
     migratedCollectFeeMode: MigratedCollectFeeMode = MigratedCollectFeeMode.QuoteToken
-): BN
+): bigint
 ```
 
 ---
@@ -6060,9 +6215,9 @@ Get the quote amount a migration threshold deposits into the migrated pool
 
 ```typescript
 function getMigrationQuoteAmountFromThreshold(
-    migrationQuoteThreshold: BN,
+    migrationQuoteThreshold: bigint,
     migrationFeePercentage: number
-): BN
+): bigint
 ```
 
 ---
@@ -6075,10 +6230,10 @@ The sqrt price at which the curve has taken migrationThreshold quote, the progra
 
 ```typescript
 function getMigrationThresholdPrice(
-    migrationThreshold: BN,
-    sqrtStartPrice: BN,
+    migrationThreshold: bigint,
+    sqrtStartPrice: bigint,
     curve: Array<LiquidityDistributionParameters>
-): BN
+): bigint
 ```
 
 ---
@@ -6094,8 +6249,8 @@ function getPercentageSupplyOnMigration(
     initialMarketCap: Decimal,
     migrationMarketCap: Decimal,
     lockedVesting: LockedVestingParameters,
-    totalLeftover: BN,
-    totalTokenSupply: BN,
+    totalLeftover: bigint,
+    totalTokenSupply: bigint,
     migrationFeePercentage?: number
 ): number
 ```
@@ -6110,7 +6265,7 @@ Liquidity moved into the second DAMM v2 position on a transfer-fee migration. Th
 
 ```typescript
 function getTransferFeeMigrationPositionSplit(params: {
-    distributableLiquidity: BN
+    distributableLiquidity: bigint
     partnerLiquidityPercentage: number
     partnerPermanentLockedLiquidityPercentage: number
     partnerVestingPercentage: number
@@ -6127,13 +6282,13 @@ Calculates the protocol migration fee for both base and quote tokens.
 
 ```typescript
 function getProtocolMigrationFee(
-    depositBaseAmount: BN,
-    depositQuoteAmount: BN,
-    migrationSqrtPrice: BN,
+    depositBaseAmount: bigint,
+    depositQuoteAmount: bigint,
+    migrationSqrtPrice: bigint,
     migrationFeeBps: number,
     migrationOption: MigrationOption,
     migratedCollectFeeMode: MigratedCollectFeeMode = MigratedCollectFeeMode.QuoteToken
-): [BN, BN]
+): [bigint, bigint]
 ```
 
 ---
@@ -6146,10 +6301,10 @@ Get the swap amount with buffer
 
 ```typescript
 function getSwapAmountWithBuffer(
-    swapBaseAmount: BN,
-    sqrtStartPrice: BN,
+    swapBaseAmount: bigint,
+    sqrtStartPrice: bigint,
     curve: Array<LiquidityDistributionParameters>
-): BN
+): bigint
 ```
 
 ---
@@ -6164,14 +6319,14 @@ Supply split for a market cap pair: bonding curve, migration, leftover and locke
 function getTokenomics(
     initialMarketCap: Decimal,
     migrationMarketCap: Decimal,
-    totalLockedVestingAmount: BN,
-    totalLeftover: BN,
-    totalTokenSupply: BN
+    totalLockedVestingAmount: bigint,
+    totalLeftover: bigint,
+    totalTokenSupply: bigint
 ): {
-    bondingCurveSupply: BN
-    migrationSupply: BN
-    leftoverSupply: BN
-    lockedVestingSupply: BN
+    bondingCurveSupply: bigint
+    migrationSupply: bigint
+    leftoverSupply: bigint
+    lockedVestingSupply: bigint
 }
 ```
 
@@ -6185,15 +6340,15 @@ Get the total supply from curve
 
 ```typescript
 function getTotalSupplyFromCurve(
-    migrationQuoteThreshold: BN,
-    sqrtStartPrice: BN,
+    migrationQuoteThreshold: bigint,
+    sqrtStartPrice: bigint,
     curve: Array<LiquidityDistributionParameters>,
     lockedVesting: LockedVestingParameters,
     migrationOption: MigrationOption,
-    leftover: BN,
+    leftover: bigint,
     migrationFeePercent: number,
     migratedCollectFeeMode: MigratedCollectFeeMode = MigratedCollectFeeMode.QuoteToken
-): BN
+): bigint
 ```
 
 ---
@@ -6241,7 +6396,7 @@ Get the total vesting amount
 **Function**
 
 ```typescript
-function getTotalVestingAmount(lockedVesting: LockedVestingParameters): BN
+function getTotalVestingAmount(lockedVesting: LockedVestingParameters): bigint
 ```
 
 ---
@@ -6269,10 +6424,10 @@ The surplus the program pays out once the curve is complete: the quote reserve a
 
 ```typescript
 function getSurplusBreakdown(
-    quoteReserve: BN,
-    migrationQuoteThreshold: BN,
+    quoteReserve: bigint,
+    migrationQuoteThreshold: bigint,
     creatorTradingFeePercentage: number
-): { total: BN; partner: BN; creator: BN; protocol: BN }
+): { total: bigint; partner: bigint; creator: bigint; protocol: bigint }
 ```
 
 ---
@@ -6288,7 +6443,7 @@ The amount received after the transfer fee and the fee; spl-token-2022's calcula
 ```typescript
 function calculateTransferFeeExcludedAmount(
     transferFee: EpochTransferFee | null,
-    includedAmount: BN
+    includedAmount: bigint
 ): TransferFeeAmount
 ```
 
@@ -6303,7 +6458,7 @@ The amount to send so that excludedAmount arrives after the transfer fee, and th
 ```typescript
 function calculateTransferFeeIncludedAmount(
     transferFee: EpochTransferFee | null,
-    excludedAmount: BN
+    excludedAmount: bigint
 ): TransferFeeAmount
 ```
 
@@ -6316,12 +6471,7 @@ Token-2022 charges min(amount \* bps / 10_000, maximumFee), so either being zero
 **Function**
 
 ```typescript
-function isZeroTransferFee(
-    transferFee: {
-        transferFeeBasisPoints: number
-        maximumFee: BN | bigint
-    } | null
-): boolean
+function isZeroTransferFee(transferFee: EpochTransferFee | null): boolean
 ```
 
 ---
@@ -6379,11 +6529,11 @@ function validateConfigParameters(
     >,
     options: {
         isTransferHook?: boolean
-        transferHookProgram?: PublicKey
+        transferHookProgram?: Address
         transferFeeParameters?: TransferFeeParameters | null
         quoteMintHasTransferFee?: boolean
         quoteEpochTransferFee?: EpochTransferFee | null
-        feeClaimer?: PublicKey
+        feeClaimer?: Address
     } = {}
 ): void
 ```
@@ -6419,7 +6569,7 @@ Check createConfig2 transfer fee parameters the way the program does. feeClaimer
 function validateTransferFeeParameters(
     transferFeeParameters: TransferFeeParameters,
     tokenType: number,
-    feeClaimer?: PublicKey
+    feeClaimer?: Address
 ): void
 ```
 
@@ -6447,8 +6597,8 @@ Quote received for amountIn base, walking the curve down from currentSqrtPrice.
 ```typescript
 function calculateBaseToQuoteFromAmountIn(
     configState: Curve,
-    currentSqrtPrice: BN,
-    amountIn: BN
+    currentSqrtPrice: bigint,
+    amountIn: bigint
 ): SwapAmount
 ```
 
@@ -6463,8 +6613,8 @@ Base needed for outAmount quote, walking the curve down from currentSqrtPrice.
 ```typescript
 function calculateBaseToQuoteFromAmountOut(
     configState: Curve,
-    currentSqrtPrice: BN,
-    outAmount: BN
+    currentSqrtPrice: bigint,
+    outAmount: bigint
 ): SwapAmountFromOutput
 ```
 
@@ -6479,9 +6629,9 @@ Base received for amountIn quote, walking the curve up to stopSqrtPrice.
 ```typescript
 function calculateQuoteToBaseFromAmountIn(
     configState: Pick<QuotePoolConfig, 'curve'>,
-    currentSqrtPrice: BN,
-    amountIn: BN,
-    stopSqrtPrice: BN
+    currentSqrtPrice: bigint,
+    amountIn: bigint,
+    stopSqrtPrice: bigint
 ): SwapAmount
 ```
 
@@ -6496,8 +6646,8 @@ Quote needed for outAmount base, walking the curve up from currentSqrtPrice.
 ```typescript
 function calculateQuoteToBaseFromAmountOut(
     configState: Pick<QuotePoolConfig, 'curve'>,
-    currentSqrtPrice: BN,
-    outAmount: BN
+    currentSqrtPrice: bigint,
+    outAmount: bigint
 ): SwapAmountFromOutput
 ```
 
@@ -6513,10 +6663,10 @@ Deprecated: use [swapQuote2](#swapquote2). The legacy swap result shape, derived
 function getSwapResult(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult
 ```
@@ -6533,10 +6683,10 @@ The program's get_swap_result_from_exact_input. `eligibleForFirstSwapWithMinFee`
 function getSwapResultFromExactInput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2
 ```
@@ -6553,10 +6703,10 @@ The program's get_swap_result_from_exact_output. `eligibleForFirstSwapWithMinFee
 function getSwapResultFromExactOutput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountOut: BN,
+    amountOut: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2
 ```
@@ -6573,10 +6723,10 @@ The program's get_swap_result_from_partial_input. `eligibleForFirstSwapWithMinFe
 function getSwapResultFromPartialInput(
     virtualPool: QuoteVirtualPool,
     config: QuotePoolConfig,
-    amountIn: BN,
+    amountIn: bigint,
     feeMode: FeeMode,
     tradeDirection: TradeDirection,
-    currentPoint: BN,
+    currentPoint: bigint,
     eligibleForFirstSwapWithMinFee: boolean
 ): SwapResult2
 ```
@@ -6591,10 +6741,10 @@ function getSwapResultFromPartialInput(
 
 ```typescript
 function getInitialLiquidityFromDeltaQuote(
-    quoteAmount: BN,
-    sqrtMinPrice: BN,
-    sqrtPrice: BN
-): BN
+    quoteAmount: bigint,
+    sqrtMinPrice: bigint,
+    sqrtPrice: bigint
+): bigint
 ```
 
 ---
@@ -6607,10 +6757,10 @@ function getInitialLiquidityFromDeltaQuote(
 
 ```typescript
 function getInitialLiquidityFromDeltaBase(
-    baseAmount: BN,
-    sqrtMaxPrice: BN,
-    sqrtPrice: BN
-): BN
+    baseAmount: bigint,
+    sqrtMaxPrice: bigint,
+    sqrtPrice: bigint
+): bigint
 ```
 
 ---
@@ -6623,11 +6773,11 @@ function getInitialLiquidityFromDeltaBase(
 
 ```typescript
 function getDeltaAmountBaseUnsigned(
-    lowerSqrtPrice: BN,
-    upperSqrtPrice: BN,
-    liquidity: BN,
+    lowerSqrtPrice: bigint,
+    upperSqrtPrice: bigint,
+    liquidity: bigint,
     round: Rounding
-): BN
+): bigint
 ```
 
 ---
@@ -6640,11 +6790,11 @@ function getDeltaAmountBaseUnsigned(
 
 ```typescript
 function getDeltaAmountBaseUnsigned256(
-    lowerSqrtPrice: BN,
-    upperSqrtPrice: BN,
-    liquidity: BN,
+    lowerSqrtPrice: bigint,
+    upperSqrtPrice: bigint,
+    liquidity: bigint,
     round: Rounding
-): BN
+): bigint
 ```
 
 ---
@@ -6657,11 +6807,11 @@ function getDeltaAmountBaseUnsigned256(
 
 ```typescript
 function getDeltaAmountQuoteUnsigned(
-    lowerSqrtPrice: BN,
-    upperSqrtPrice: BN,
-    liquidity: BN,
+    lowerSqrtPrice: bigint,
+    upperSqrtPrice: bigint,
+    liquidity: bigint,
     round: Rounding
-): BN
+): bigint
 ```
 
 ---
@@ -6674,11 +6824,11 @@ function getDeltaAmountQuoteUnsigned(
 
 ```typescript
 function getDeltaAmountQuoteUnsigned256(
-    lowerSqrtPrice: BN,
-    upperSqrtPrice: BN,
-    liquidity: BN,
+    lowerSqrtPrice: bigint,
+    upperSqrtPrice: bigint,
+    liquidity: bigint,
     round: Rounding
-): BN
+): bigint
 ```
 
 ---
@@ -6691,11 +6841,11 @@ Next sqrt price after amountIn of base (baseForQuote) or quote enters the segmen
 
 ```typescript
 function getNextSqrtPriceFromInput(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amountIn: BN,
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amountIn: bigint,
     baseForQuote: boolean
-): BN
+): bigint
 ```
 
 ---
@@ -6708,11 +6858,11 @@ Next sqrt price after amountOut of quote (baseForQuote) or base leaves the segme
 
 ```typescript
 function getNextSqrtPriceFromOutput(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amountOut: BN,
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amountOut: bigint,
     baseForQuote: boolean
-): BN
+): bigint
 ```
 
 ---
@@ -6725,10 +6875,10 @@ function getNextSqrtPriceFromOutput(
 
 ```typescript
 function getNextSqrtPriceFromQuoteAmountOutRoundingDown(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amount: BN
-): BN
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amount: bigint
+): bigint
 ```
 
 ---
@@ -6741,10 +6891,10 @@ function getNextSqrtPriceFromQuoteAmountOutRoundingDown(
 
 ```typescript
 function getNextSqrtPriceFromBaseAmountOutRoundingUp(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amount: BN
-): BN
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amount: bigint
+): bigint
 ```
 
 ---
@@ -6757,10 +6907,10 @@ function getNextSqrtPriceFromBaseAmountOutRoundingUp(
 
 ```typescript
 function getNextSqrtPriceFromBaseAmountInRoundingUp(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amount: BN
-): BN
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amount: bigint
+): bigint
 ```
 
 ---
@@ -6773,10 +6923,10 @@ function getNextSqrtPriceFromBaseAmountInRoundingUp(
 
 ```typescript
 function getNextSqrtPriceFromQuoteAmountInRoundingDown(
-    sqrtPrice: BN,
-    liquidity: BN,
-    amount: BN
-): BN
+    sqrtPrice: bigint,
+    liquidity: bigint,
+    amount: bigint
+): bigint
 ```
 
 ---
@@ -6804,7 +6954,7 @@ The minimum base fee numerator of the pool fees; the program's PoolFeesConfig::g
 **Function**
 
 ```typescript
-function getMinBaseFeeNumerator(poolFees: QuotePoolFees): BN
+function getMinBaseFeeNumerator(poolFees: QuotePoolFees): bigint
 ```
 
 ---
@@ -6819,11 +6969,11 @@ Base plus dynamic fee numerator for an amount that includes the fee.
 function getTotalFeeNumeratorFromIncludedFeeAmount(
     poolFees: QuotePoolFees,
     volatilityTracker: QuoteVolatilityTracker,
-    currentPoint: BN,
-    activationPoint: BN,
-    includedFeeAmount: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
+    includedFeeAmount: bigint,
     tradeDirection: TradeDirection
-): BN
+): bigint
 ```
 
 ---
@@ -6838,11 +6988,11 @@ Base plus dynamic fee numerator for an amount that excludes the fee.
 function getTotalFeeNumeratorFromExcludedFeeAmount(
     poolFees: QuotePoolFees,
     volatilityTracker: QuoteVolatilityTracker,
-    currentPoint: BN,
-    activationPoint: BN,
-    excludedFeeAmount: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
+    excludedFeeAmount: bigint,
     tradeDirection: TradeDirection
-): BN
+): bigint
 ```
 
 ---
@@ -6855,10 +7005,10 @@ Base plus dynamic fee numerator, capped at MAX_FEE_NUMERATOR.
 
 ```typescript
 function getTotalFeeNumerator(
-    baseFeeNumerator: BN,
+    baseFeeNumerator: bigint,
     dynamicFee: QuoteDynamicFee,
     volatilityTracker: QuoteVolatilityTracker
-): BN
+): bigint
 ```
 
 ---
@@ -6871,8 +7021,8 @@ Take the fee out of an amount and split it; the program's get_fee_on_amount.
 
 ```typescript
 function getFeeOnAmount(
-    tradeFeeNumerator: BN,
-    amount: BN,
+    tradeFeeNumerator: bigint,
+    amount: bigint,
     hasReferral: boolean
 ): FeeOnAmountResult
 ```
@@ -6886,7 +7036,10 @@ function getFeeOnAmount(
 **Function**
 
 ```typescript
-function splitFees(feeAmount: BN, hasReferral: boolean): [BN, BN, BN]
+function splitFees(
+    feeAmount: bigint,
+    hasReferral: boolean
+): [bigint, bigint, bigint]
 ```
 
 ---
@@ -6899,9 +7052,9 @@ function splitFees(feeAmount: BN, hasReferral: boolean): [BN, BN, BN]
 
 ```typescript
 function getExcludedFeeAmount(
-    tradeFeeNumerator: BN,
-    includedFeeAmount: BN
-): [BN, BN]
+    tradeFeeNumerator: bigint,
+    includedFeeAmount: bigint
+): [bigint, bigint]
 ```
 
 ---
@@ -6914,9 +7067,9 @@ function getExcludedFeeAmount(
 
 ```typescript
 function getIncludedFeeAmount(
-    tradeFeeNumerator: BN,
-    excludedFeeAmount: BN
-): [BN, BN]
+    tradeFeeNumerator: bigint,
+    excludedFeeAmount: bigint
+): [bigint, bigint]
 ```
 
 ---
@@ -6928,7 +7081,7 @@ Q64 power, matching the program. A base at or above 1 is inverted through u128::
 **Function**
 
 ```typescript
-function pow(base: BN, exponent: BN, scaling: boolean = true): BN
+function pow(base: bigint, exponent: bigint, scaling: boolean = true): bigint
 ```
 
 ---
@@ -6940,7 +7093,12 @@ function pow(base: BN, exponent: BN, scaling: boolean = true): BN
 **Function**
 
 ```typescript
-function mulDiv(x: BN, y: BN, denominator: BN, rounding: Rounding): BN
+function mulDiv(
+    x: bigint,
+    y: bigint,
+    denominator: bigint,
+    rounding: Rounding
+): bigint
 ```
 
 ---
@@ -6952,7 +7110,7 @@ bps \* feeDenominator / 10_000, rounded down; the program's to_numerator.
 **Function**
 
 ```typescript
-function toNumerator(bps: BN, feeDenominator: BN): BN
+function toNumerator(bps: bigint, feeDenominator: bigint): bigint
 ```
 
 ---
@@ -6964,7 +7122,7 @@ Integer square root by Newton's method, rounded down; the program's sqrt_u256.
 **Function**
 
 ```typescript
-function sqrt(value: BN): BN
+function sqrt(value: bigint): bigint
 ```
 
 ---
@@ -6991,8 +7149,8 @@ The mint's transfer fee in currentEpoch, or null when the mint has no TransferFe
 
 ```typescript
 function getEpochTransferFee(
-    mint: Mint,
-    currentEpoch: number
+    mint: Account<Mint>,
+    currentEpoch: bigint
 ): EpochTransferFee | null
 ```
 
@@ -7006,10 +7164,10 @@ The handler for a base fee config. The factors are the scheduler's numberOfPerio
 
 ```typescript
 function getBaseFeeHandler(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     firstFactor: number,
-    secondFactor: BN,
-    thirdFactor: BN,
+    secondFactor: bigint,
+    thirdFactor: bigint,
     baseFeeMode: BaseFeeMode
 ): BaseFeeHandler
 ```
@@ -7038,7 +7196,7 @@ function isDynamicFeeEnabled(dynamicFee: QuoteDynamicFee): boolean
 function getVariableFeeNumerator(
     dynamicFee: QuoteDynamicFee,
     volatilityTracker: QuoteVolatilityTracker
-): BN
+): bigint
 ```
 
 ---
@@ -7051,11 +7209,11 @@ The fee after every period has elapsed.
 
 ```typescript
 function getFeeSchedulerMinBaseFeeNumerator(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    reductionFactor: BN,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode
-): BN
+): bigint
 ```
 
 ---
@@ -7068,12 +7226,12 @@ The fee in a period, which stops decaying after numberOfPeriod.
 
 ```typescript
 function getBaseFeeNumeratorByPeriod(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    period: BN,
-    reductionFactor: BN,
+    period: bigint,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode
-): BN
+): bigint
 ```
 
 ---
@@ -7086,10 +7244,10 @@ function getBaseFeeNumeratorByPeriod(
 
 ```typescript
 function getFeeNumeratorOnLinearFeeScheduler(
-    cliffFeeNumerator: BN,
-    reductionFactor: BN,
+    cliffFeeNumerator: bigint,
+    reductionFactor: bigint,
     period: number
-): BN
+): bigint
 ```
 
 ---
@@ -7102,10 +7260,10 @@ function getFeeNumeratorOnLinearFeeScheduler(
 
 ```typescript
 function getFeeNumeratorOnExponentialFeeScheduler(
-    cliffFeeNumerator: BN,
-    reductionFactor: BN,
+    cliffFeeNumerator: bigint,
+    reductionFactor: bigint,
     period: number
-): BN
+): bigint
 ```
 
 ---
@@ -7118,14 +7276,14 @@ The fee at currentPoint, with period = (currentPoint - activationPoint) / period
 
 ```typescript
 function getBaseFeeNumerator(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    periodFrequency: BN,
-    reductionFactor: BN,
+    periodFrequency: bigint,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode,
-    currentPoint: BN,
-    activationPoint: BN
-): BN
+    currentPoint: bigint,
+    activationPoint: bigint
+): bigint
 ```
 
 ---
@@ -7138,12 +7296,12 @@ The rate limiter only applies to quote-to-base swaps inside maxLimiterDuration a
 
 ```typescript
 function isRateLimiterApplied(
-    currentPoint: BN,
-    activationPoint: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
     tradeDirection: TradeDirection,
-    maxLimiterDuration: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
+    maxLimiterDuration: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
 ): boolean
 ```
 
@@ -7157,9 +7315,9 @@ Whether the reference amount, maximum limiter duration and fee increment are all
 
 ```typescript
 function isZeroRateLimiter(
-    referenceAmount: BN,
-    maxLimiterDuration: BN,
-    feeIncrementBps: BN
+    referenceAmount: bigint,
+    maxLimiterDuration: bigint,
+    feeIncrementBps: bigint
 ): boolean
 ```
 
@@ -7173,9 +7331,9 @@ Whether the reference amount, maximum limiter duration and fee increment are all
 
 ```typescript
 function isNonZeroRateLimiter(
-    referenceAmount: BN,
-    maxLimiterDuration: BN,
-    feeIncrementBps: BN
+    referenceAmount: bigint,
+    maxLimiterDuration: bigint,
+    feeIncrementBps: bigint
 ): boolean
 ```
 
@@ -7188,7 +7346,7 @@ Number of fee increments between the cliff fee and MAX_FEE_NUMERATOR.
 **Function**
 
 ```typescript
-function getMaxIndex(cliffFeeNumerator: BN, feeIncrementBps: BN): BN
+function getMaxIndex(cliffFeeNumerator: bigint, feeIncrementBps: bigint): bigint
 ```
 
 ---
@@ -7201,10 +7359,10 @@ The amounts at which the fee reaches its maximum: [excluded fee amount, included
 
 ```typescript
 function getCheckedAmounts(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
-): [BN, BN, boolean]
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
+): [bigint, bigint, boolean]
 ```
 
 ---
@@ -7217,11 +7375,11 @@ Fee numerator for an amount that excludes the fee. The included amount is recove
 
 ```typescript
 function getFeeNumeratorFromExcludedAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    excludedFeeAmount: BN
-): BN
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    excludedFeeAmount: bigint
+): bigint
 ```
 
 ---
@@ -7234,11 +7392,11 @@ Amount after the rate limiter fee for an amount that includes it.
 
 ```typescript
 function getRateLimiterExcludedFeeAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    includedFeeAmount: BN
-): BN
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    includedFeeAmount: bigint
+): bigint
 ```
 
 ---
@@ -7251,10 +7409,10 @@ The output of a swap of exactly the reference amount, which pays the cliff fee.
 
 ```typescript
 function getMaxOutAmountWithMinBaseFee(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
-): BN
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
+): bigint
 ```
 
 ---
@@ -7266,7 +7424,9 @@ The points of a stored curve up to the first zero point. `PoolConfig.curve` hold
 **Function**
 
 ```typescript
-function liveCurve<T extends { sqrtPrice: BN; liquidity: BN }>(curve: T[]): T[]
+function liveCurve<T extends { sqrtPrice: bigint; liquidity: bigint }>(
+    curve: T[]
+): T[]
 ```
 
 ---
@@ -7279,11 +7439,11 @@ Fee numerator for an amount that includes the fee. Each whole reference amount a
 
 ```typescript
 function getFeeNumeratorFromIncludedAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    includedFeeAmount: BN
-): BN
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    includedFeeAmount: bigint
+): bigint
 ```
 
 ---

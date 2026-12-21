@@ -1,20 +1,37 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
+    generateKeyPairSigner,
+    isSignerRole,
+    type Address,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
-import { NATIVE_MINT } from '@solana/spl-token'
 import {
     DAMM_V1_MIGRATION_FEE_ADDRESS,
+    DAMM_V1_PROGRAM_ID,
     DAMM_V2_MIGRATION_FEE_ADDRESS,
+    DammV2BaseFeeMode,
+    DammV2DynamicFeeMode,
+    deriveDammV1PoolAddress,
     deriveDbcPoolAddress,
+    DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
+    MigratedCollectFeeMode,
+    MigratedTransferFeeAuthorityOption,
+    NATIVE_MINT,
+    TokenType,
+    TransferFeeWithheldAuthority,
+    VAULT_PROGRAM_ID,
 } from '../src'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import {
+    deriveDammV1LockEscrowAddress,
+    deriveVaultPdas,
+} from '../src/helpers/pda'
+import { buildTestCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
+import { createNativeMint } from './utils/token'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 const TOKEN_NAME = 'TEST'
 const TOKEN_SYMBOL = 'TEST'
 const TOKEN_URI =
@@ -27,67 +44,64 @@ describe(
     'migration + post-migration endpoints (transaction build)',
     { timeout: 60000 },
     () => {
-        let partner: Keypair
-        let poolCreator: Keypair
+        let svm: LiteSVM
+        let partner: KeyPairSigner
+        let poolCreator: KeyPairSigner
         let dbcClient: DynamicBondingCurveClient
-        let config: Keypair
-        let baseMint: Keypair
-        let pool: PublicKey
+        let config: KeyPairSigner
+        let baseMint: KeyPairSigner
+        let pool: Address
 
         beforeEach(async () => {
-            partner = Keypair.generate()
-            poolCreator = Keypair.generate()
-            config = Keypair.generate()
-            baseMint = Keypair.generate()
+            svm = initializeSVM()
+            createNativeMint(svm)
+            partner = await generateKeyPairSigner()
+            poolCreator = await generateKeyPairSigner()
+            config = await generateKeyPairSigner()
+            baseMint = await generateKeyPairSigner()
 
             for (const account of [partner, poolCreator]) {
-                await fundSol(connection, account.publicKey)
+                fundSol(svm, account.address)
             }
 
-            dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+            dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
 
             const curveConfig = buildTestCurveConfig()
 
-            const createConfigTx = await dbcClient.partner.createConfig({
-                config: config.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: partner.publicKey,
-                quoteMint: NATIVE_MINT,
-                ...curveConfig,
-            })
-            createConfigTx.feePayer = partner.publicKey
-            await sendAndConfirmTransaction(connection, createConfigTx, [
-                partner,
-                config,
-            ])
+            const { instructions: createConfigInstructions } =
+                await dbcClient.partner.createConfig({
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: partner,
+                    quoteMint: NATIVE_MINT,
+                    ...curveConfig,
+                })
+            await sendTransaction(svm, createConfigInstructions, partner)
 
-            const createPoolTx = await dbcClient.creator.createPool({
-                baseMint: baseMint.publicKey,
-                config: config.publicKey,
-                name: TOKEN_NAME,
-                symbol: TOKEN_SYMBOL,
-                uri: TOKEN_URI,
-                payer: poolCreator.publicKey,
-                poolCreator: poolCreator.publicKey,
-            })
-            createPoolTx.feePayer = poolCreator.publicKey
-            await sendAndConfirmTransaction(connection, createPoolTx, [
-                baseMint,
-                poolCreator,
-            ])
+            const { instructions: createPoolInstructions } =
+                await dbcClient.creator.createPool({
+                    baseMint,
+                    config: config.address,
+                    name: TOKEN_NAME,
+                    symbol: TOKEN_SYMBOL,
+                    uri: TOKEN_URI,
+                    payer: poolCreator,
+                    poolCreator,
+                })
+            await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-            pool = deriveDbcPoolAddress(
+            pool = await deriveDbcPoolAddress(
                 NATIVE_MINT,
-                baseMint.publicKey,
-                config.publicKey
+                baseMint.address,
+                config.address
             )
         })
 
         test('createLocker builds a transaction', async () => {
             const tx = await dbcClient.migration.createLocker({
                 pool,
-                payer: poolCreator.publicKey,
+                payer: poolCreator,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
         })
@@ -95,23 +109,25 @@ describe(
         test('withdrawLeftover does not ask the leftover receiver to sign for a mint without a transfer fee', async () => {
             const tx = await dbcClient.migration.withdrawLeftover({
                 pool,
-                payer: partner.publicKey,
+                payer: partner,
             })
-            const withdrawIx = tx.instructions.find((ix) =>
-                ix.programId.equals(dbcClient.program.programId)
+            const withdrawIx = tx.instructions.find(
+                (ix) => ix.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
             )
             expect(withdrawIx).toBeDefined()
-            const leftoverReceiver = withdrawIx!.keys.find((key) =>
-                key.pubkey.equals(partner.publicKey)
+            const leftoverReceiver = withdrawIx!.accounts?.find(
+                (account) => account.address === partner.address
             )
-            expect(leftoverReceiver?.isSigner).toBe(false)
+            expect(
+                leftoverReceiver && isSignerRole(leftoverReceiver.role)
+            ).toBe(false)
         })
 
         test('createDammV1MigrationMetadata builds a transaction', async () => {
             const tx = await dbcClient.migration.createDammV1MigrationMetadata({
                 virtualPool: pool,
-                config: config.publicKey,
-                payer: poolCreator.publicKey,
+                config: config.address,
+                payer: poolCreator,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
         })
@@ -120,39 +136,82 @@ describe(
             const tx = await dbcClient.migration.migrateToDammV1({
                 pool,
                 dammConfig: dammV1Config,
-                payer: poolCreator.publicKey,
+                payer: poolCreator,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
+        })
+
+        test('migrateToDammV1 initializes a vault whose address holds lamports and no data', async () => {
+            const { vaultPda } = await deriveVaultPdas(baseMint.address)
+            fundSol(svm, vaultPda)
+
+            const tx = await dbcClient.migration.migrateToDammV1({
+                pool,
+                dammConfig: dammV1Config,
+                payer: poolCreator,
+            })
+            expect(
+                tx.instructions.filter(
+                    (ix) => ix.programAddress === VAULT_PROGRAM_ID
+                )
+            ).toHaveLength(2)
         })
 
         test('lockDammV1LpToken builds transactions for creator and partner', async () => {
             const creatorTx = await dbcClient.migration.lockDammV1LpToken({
                 pool,
                 dammConfig: dammV1Config,
-                payer: poolCreator.publicKey,
+                payer: poolCreator,
                 isPartner: false,
             })
             const partnerTx = await dbcClient.migration.lockDammV1LpToken({
                 pool,
                 dammConfig: dammV1Config,
-                payer: partner.publicKey,
+                payer: partner,
                 isPartner: true,
             })
             expect(creatorTx.instructions.length).toBeGreaterThan(0)
             expect(partnerTx.instructions.length).toBeGreaterThan(0)
         })
 
+        test('lockDammV1LpToken creates a lock escrow whose address holds lamports and no data', async () => {
+            const dammPool = await deriveDammV1PoolAddress(
+                dammV1Config,
+                baseMint.address,
+                NATIVE_MINT
+            )
+            fundSol(
+                svm,
+                await deriveDammV1LockEscrowAddress(
+                    dammPool,
+                    poolCreator.address
+                )
+            )
+
+            const tx = await dbcClient.migration.lockDammV1LpToken({
+                pool,
+                dammConfig: dammV1Config,
+                payer: poolCreator,
+                isPartner: false,
+            })
+            expect(
+                tx.instructions.filter(
+                    (ix) => ix.programAddress === DAMM_V1_PROGRAM_ID
+                )
+            ).toHaveLength(1)
+        })
+
         test('claimDammV1LpToken builds transactions for creator and partner', async () => {
             const creatorTx = await dbcClient.migration.claimDammV1LpToken({
                 pool,
                 dammConfig: dammV1Config,
-                payer: poolCreator.publicKey,
+                payer: poolCreator,
                 isPartner: false,
             })
             const partnerTx = await dbcClient.migration.claimDammV1LpToken({
                 pool,
                 dammConfig: dammV1Config,
-                payer: partner.publicKey,
+                payer: partner,
                 isPartner: true,
             })
             expect(creatorTx.instructions.length).toBeGreaterThan(0)
@@ -163,28 +222,28 @@ describe(
             const result = await dbcClient.migration.migrateToDammV2({
                 pool,
                 dammConfig: dammV2Config,
-                payer: poolCreator.publicKey,
+                payer: poolCreator,
             })
-            const migrateIx = result.transaction.instructions.find((ix) =>
-                ix.programId.equals(dbcClient.program.programId)
+            const migrateIx = result.instructions.find(
+                (ix) => ix.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
             )
             expect(migrateIx).toBeDefined()
             // the DAMM v2 config is remaining account 0, after the 25 named accounts
-            expect(migrateIx!.keys[25].pubkey.equals(dammV2Config)).toBe(true)
+            expect(migrateIx!.accounts?.[25]?.address).toBe(dammV2Config)
             for (const keypair of [
                 result.firstPositionNftKeypair,
                 result.secondPositionNftKeypair,
             ]) {
-                const nftMint = migrateIx!.keys.find((key) =>
-                    key.pubkey.equals(keypair.publicKey)
+                const nftMint = migrateIx!.accounts?.find(
+                    (account) => account.address === keypair.address
                 )
-                expect(nftMint?.isSigner).toBe(true)
+                expect(nftMint && isSignerRole(nftMint.role)).toBe(true)
             }
         })
 
         test('partnerWithdrawSurplus builds a transaction', async () => {
             const tx = await dbcClient.partner.partnerWithdrawSurplus({
-                feeClaimer: partner.publicKey,
+                feeClaimer: partner,
                 pool,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
@@ -192,7 +251,7 @@ describe(
 
         test('creatorWithdrawSurplus builds a transaction', async () => {
             const tx = await dbcClient.creator.creatorWithdrawSurplus({
-                creator: poolCreator.publicKey,
+                creator: poolCreator,
                 pool,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
@@ -201,7 +260,7 @@ describe(
         test('partnerWithdrawMigrationFee builds a transaction', async () => {
             const tx = await dbcClient.partner.partnerWithdrawMigrationFee({
                 pool,
-                sender: partner.publicKey,
+                sender: partner,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
         })
@@ -209,7 +268,7 @@ describe(
         test('creatorWithdrawMigrationFee builds a transaction', async () => {
             const tx = await dbcClient.creator.creatorWithdrawMigrationFee({
                 pool,
-                sender: poolCreator.publicKey,
+                sender: poolCreator,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
         })
@@ -217,7 +276,8 @@ describe(
         test('claimPartnerPoolCreationFee builds a transaction', async () => {
             const tx = await dbcClient.partner.claimPartnerPoolCreationFee({
                 pool,
-                feeReceiver: partner.publicKey,
+                feeClaimer: partner,
+                feeReceiver: partner.address,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
         })
@@ -226,20 +286,108 @@ describe(
             await expect(
                 dbcClient.creator.transferPoolCreator({
                     pool,
-                    creator: poolCreator.publicKey,
-                    newCreator: poolCreator.publicKey,
+                    creator: poolCreator,
+                    newCreator: poolCreator.address,
                 })
             ).rejects.toThrow('newCreator must differ from creator')
         })
 
         test('transferPoolCreator builds a transaction', async () => {
-            const newCreator = Keypair.generate()
+            const newCreator = await generateKeyPairSigner()
             const tx = await dbcClient.creator.transferPoolCreator({
                 pool,
-                creator: poolCreator.publicKey,
-                newCreator: newCreator.publicKey,
+                creator: poolCreator,
+                newCreator: newCreator.address,
             })
             expect(tx.instructions.length).toBeGreaterThan(0)
+        })
+    }
+)
+
+describe(
+    'withdrawLeftover with a base transfer fee',
+    { timeout: 60000 },
+    () => {
+        test("withdrawLeftover attaches the leftover receiver's signer when the base mint charges a transfer fee", async () => {
+            const svm = initializeSVM()
+            createNativeMint(svm)
+            const [partner, poolCreator, config, baseMint] = await Promise.all(
+                Array.from({ length: 4 }, generateKeyPairSigner)
+            )
+            for (const account of [partner, poolCreator]) {
+                fundSol(svm, account.address)
+            }
+            const dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
+
+            const curveConfig = buildTestCurveConfig({
+                migratedPoolFee: {
+                    collectFeeMode: MigratedCollectFeeMode.Compounding,
+                    dynamicFee: DammV2DynamicFeeMode.Enabled,
+                    poolFeeBps: 120,
+                    compoundingFeeBps: 0,
+                    baseFeeMode: DammV2BaseFeeMode.FeeTimeSchedulerLinear,
+                },
+            })
+            curveConfig.tokenType = TokenType.Token2022
+            const { instructions: createConfigInstructions } =
+                await dbcClient.partner.createConfig2({
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: partner,
+                    quoteMint: NATIVE_MINT,
+                    transferFeeParameters: {
+                        transferFeeBasisPoints: 250,
+                        withheldAuthority: TransferFeeWithheldAuthority.Partner,
+                        migratedTransferFeeAuthorityOption:
+                            MigratedTransferFeeAuthorityOption.Immutable,
+                    },
+                    ...curveConfig,
+                })
+            await sendTransaction(svm, createConfigInstructions, partner)
+
+            const { instructions: createPoolInstructions } =
+                await dbcClient.creator.createPool({
+                    baseMint,
+                    config: config.address,
+                    name: TOKEN_NAME,
+                    symbol: TOKEN_SYMBOL,
+                    uri: TOKEN_URI,
+                    payer: poolCreator,
+                    poolCreator,
+                })
+            await sendTransaction(svm, createPoolInstructions, poolCreator)
+            const pool = await deriveDbcPoolAddress(
+                NATIVE_MINT,
+                baseMint.address,
+                config.address
+            )
+
+            const receiverAccount = async (
+                leftoverReceiver?: KeyPairSigner
+            ) => {
+                const { instructions } =
+                    await dbcClient.migration.withdrawLeftover({
+                        pool,
+                        payer: poolCreator,
+                        leftoverReceiver,
+                    })
+                const withdrawIx = instructions.find(
+                    (ix) =>
+                        ix.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
+                )
+                return withdrawIx!.accounts!.find(
+                    (account) => account.address === partner.address
+                )!
+            }
+
+            const withoutSigner = await receiverAccount()
+            expect(isSignerRole(withoutSigner.role)).toBe(true)
+            expect('signer' in withoutSigner).toBe(false)
+
+            const withSigner = await receiverAccount(partner)
+            expect(isSignerRole(withSigner.role)).toBe(true)
+            expect('signer' in withSigner && withSigner.signer).toBe(partner)
         })
     }
 )

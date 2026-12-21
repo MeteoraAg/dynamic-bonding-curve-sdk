@@ -7,8 +7,20 @@ export { PoolService } from './services/pool'
 export { StateService } from './services/state'
 export type { PoolFeeSummary } from './services/state'
 
+export * from './generated/dynamic-bonding-curve'
 export * from './types'
 export * from './constants'
+
+// the SDK's types take these names over the generated ones
+export type {
+    ConfigParameters,
+    LiquidityDistributionConfig,
+    LiquidityVestingInfoParams,
+    LockedVestingParams,
+    MigratedPoolMarketCapFeeSchedulerParams,
+    PoolConfig,
+    PoolFeeParameters,
+} from './types'
 
 export {
     buildCurve,
@@ -18,8 +30,11 @@ export {
     buildCurveWithMidPrice,
     buildCurveWithTwoSegments,
 } from './helpers/buildCurve'
-export { getCurrentPoint, prepareSwapAmountParam } from './helpers/chain'
-export { createDbcProgram } from './helpers/createProgram'
+export {
+    getCurrentPoint,
+    prepareSwapAmountParam,
+    type DbcRpc,
+} from './helpers/chain'
 export {
     calculateFeeSchedulerEndingBaseFeeBps,
     getBaseFeeParams,
@@ -81,7 +96,7 @@ export {
     bpsToFeeNumerator,
     convertToLamports,
     feeNumeratorToBps,
-    fromDecimalToBN,
+    fromDecimalToBigInt,
 } from './helpers/utils'
 export {
     validateCompoundingFeeBps,

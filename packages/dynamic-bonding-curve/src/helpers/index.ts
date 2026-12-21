@@ -1,6 +1,5 @@
 export * from './buildCurve'
 export * from './chain'
-export * from './createProgram'
 export * from './feeParams'
 export * from './instructions'
 export * from './migration'

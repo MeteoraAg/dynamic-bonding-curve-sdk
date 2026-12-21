@@ -1,14 +1,9 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
-import {
-    getAccount,
-    getAssociatedTokenAddressSync,
-    TOKEN_2022_PROGRAM_ID,
-} from '@solana/spl-token'
+    generateKeyPairSigner,
+    type Address,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
     buildCurve,
@@ -27,17 +22,18 @@ import {
     TokenType,
     type SwapQuote2Params,
 } from '../src'
-import { BN } from 'bn.js'
-import { fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
 import {
     createDammV2MigrationConfig,
     createDbcTokenBadge,
     createStockQuoteMint,
+    getToken2022Balance,
     mintToken2022,
 } from './utils/tokenBadgeFlow'
 import { constantFee, curveBaseParams } from './utils/curve'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 const TOKEN_NAME = 'TEST'
 const TOKEN_SYMBOL = 'TEST'
 const TOKEN_URI =
@@ -70,21 +66,23 @@ describe(
     'token badge quote mint full flow (DBC -> DAMM v2)',
     { timeout: 120000 },
     () => {
-        let admin: Keypair
-        let operator: Keypair
-        let partner: Keypair
-        let poolCreator: Keypair
-        let user: Keypair
+        let svm: LiteSVM
+        let admin: KeyPairSigner
+        let operator: KeyPairSigner
+        let partner: KeyPairSigner
+        let poolCreator: KeyPairSigner
+        let user: KeyPairSigner
         let dbcClient: DynamicBondingCurveClient
-        let quoteMint: PublicKey
-        let tokenBadge: PublicKey
+        let quoteMint: Address
+        let tokenBadge: Address
 
         beforeEach(async () => {
-            admin = Keypair.generate()
-            operator = Keypair.generate()
-            partner = Keypair.generate()
-            poolCreator = Keypair.generate()
-            user = Keypair.generate()
+            svm = initializeSVM()
+            admin = await generateKeyPairSigner()
+            operator = await generateKeyPairSigner()
+            partner = await generateKeyPairSigner()
+            poolCreator = await generateKeyPairSigner()
+            user = await generateKeyPairSigner()
 
             for (const account of [
                 admin,
@@ -93,23 +91,23 @@ describe(
                 poolCreator,
                 user,
             ]) {
-                await fundSol(connection, account.publicKey)
+                fundSol(svm, account.address)
             }
 
-            dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
-            quoteMint = await createStockQuoteMint(connection, admin)
-            tokenBadge = deriveTokenBadgeAddress(quoteMint)
+            dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
+            quoteMint = await createStockQuoteMint(svm, admin)
+            tokenBadge = await deriveTokenBadgeAddress(quoteMint)
         })
 
         test('rejects createConfig when the quote mint needs a badge and none is passed', async () => {
-            const config = Keypair.generate()
+            const config = await generateKeyPairSigner()
 
             await expect(
                 dbcClient.partner.createConfig({
-                    config: config.publicKey,
-                    feeClaimer: partner.publicKey,
-                    leftoverReceiver: partner.publicKey,
-                    payer: partner.publicKey,
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: partner,
                     quoteMint,
                     ...buildBadgedQuoteCurveConfig(),
                 })
@@ -117,57 +115,51 @@ describe(
         })
 
         test('badges a Token-2022 quote mint, launches on DBC, and migrates to DAMM v2', async () => {
-            await createDbcTokenBadge(connection, admin, operator, quoteMint)
+            await createDbcTokenBadge(svm, admin, operator, quoteMint)
 
             const badgeAccount = await dbcClient.state.getTokenBadge(quoteMint)
             expect(badgeAccount).not.toBeNull()
-            expect(badgeAccount!.tokenMint.equals(quoteMint)).toBe(true)
+            expect(badgeAccount!.tokenMint).toBe(quoteMint)
 
-            const config = Keypair.generate()
+            const config = await generateKeyPairSigner()
             const curveConfig = buildBadgedQuoteCurveConfig()
-            const createConfigTx = await dbcClient.partner.createConfig({
-                config: config.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: partner.publicKey,
-                quoteMint,
-                tokenBadge,
-                ...curveConfig,
-            })
-            createConfigTx.feePayer = partner.publicKey
-            await sendAndConfirmTransaction(connection, createConfigTx, [
-                partner,
-                config,
-            ])
+            const { instructions: createConfigInstructions } =
+                await dbcClient.partner.createConfig({
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: partner,
+                    quoteMint,
+                    tokenBadge,
+                    ...curveConfig,
+                })
+            await sendTransaction(svm, createConfigInstructions, partner)
 
             const configState = await dbcClient.state.getPoolConfig(
-                config.publicKey
+                config.address
             )
             expect(configState).not.toBeNull()
-            expect(configState!.quoteMint.equals(quoteMint)).toBe(true)
+            expect(configState!.quoteMint).toBe(quoteMint)
             expect(configState!.tokenType).toBe(TokenType.Token2022)
 
-            const baseMint = Keypair.generate()
-            const createPoolTx = await dbcClient.creator.createPool({
-                baseMint: baseMint.publicKey,
-                config: config.publicKey,
-                name: TOKEN_NAME,
-                symbol: TOKEN_SYMBOL,
-                uri: TOKEN_URI,
-                payer: poolCreator.publicKey,
-                poolCreator: poolCreator.publicKey,
-                tokenBadge,
-            })
-            createPoolTx.feePayer = poolCreator.publicKey
-            await sendAndConfirmTransaction(connection, createPoolTx, [
-                baseMint,
-                poolCreator,
-            ])
+            const baseMint = await generateKeyPairSigner()
+            const { instructions: createPoolInstructions } =
+                await dbcClient.creator.createPool({
+                    baseMint,
+                    config: config.address,
+                    name: TOKEN_NAME,
+                    symbol: TOKEN_SYMBOL,
+                    uri: TOKEN_URI,
+                    payer: poolCreator,
+                    poolCreator,
+                    tokenBadge,
+                })
+            await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-            const pool = deriveDbcPoolAddress(
+            const pool = await deriveDbcPoolAddress(
                 quoteMint,
-                baseMint.publicKey,
-                config.publicKey
+                baseMint.address,
+                config.address
             )
             const poolState = await dbcClient.state.getPool(pool)
             expect(poolState).not.toBeNull()
@@ -176,13 +168,7 @@ describe(
             const swapAmount = BigInt(
                 (MIGRATION_QUOTE_THRESHOLD + 5) * 10 ** QUOTE_DECIMALS
             )
-            await mintToken2022(
-                connection,
-                admin,
-                quoteMint,
-                user.publicKey,
-                swapAmount
-            )
+            await mintToken2022(svm, admin, quoteMint, user.address, swapAmount)
 
             const quoteParams: SwapQuote2Params = {
                 virtualPool: poolState!,
@@ -191,98 +177,73 @@ describe(
                 hasReferral: false,
                 eligibleForFirstSwapWithMinFee: false,
                 currentPoint: await getCurrentPoint(
-                    connection,
+                    createSvmRpc(svm),
                     configState!.activationType
                 ),
                 swapMode: SwapMode.PartialFill,
-                amountIn: new BN(swapAmount.toString()),
+                amountIn: swapAmount,
             }
             expect(() => dbcClient.pool.swapQuote2(quoteParams)).toThrow(
                 'quoteMint and currentEpoch are required for a Token-2022 quote mint'
             )
             const quoteTransferFees = await getSwapQuoteTransferFees(
-                connection,
+                createSvmRpc(svm),
                 configState!
             )
-            expect(quoteTransferFees.quoteMint!.address.equals(quoteMint)).toBe(
-                true
-            )
+            expect(quoteTransferFees.quoteMint!.address).toBe(quoteMint)
             const quote = dbcClient.pool.swapQuote2({
                 ...quoteParams,
                 ...quoteTransferFees,
             })
 
-            const swapTx = await dbcClient.pool.swap2({
-                pool,
-                owner: user.publicKey,
-                payer: user.publicKey,
-                swapBaseForQuote: false,
-                swapMode: SwapMode.PartialFill,
-                amountIn: new BN(swapAmount.toString()),
-                minimumAmountOut: new BN(0),
-                referralTokenAccount: null,
-            })
-            swapTx.feePayer = user.publicKey
-            await sendAndConfirmTransaction(connection, swapTx, [user])
+            const { instructions: swapInstructions } =
+                await dbcClient.pool.swap2({
+                    pool,
+                    owner: user,
+                    payer: user,
+                    swapBaseForQuote: false,
+                    swapMode: SwapMode.PartialFill,
+                    amountIn: swapAmount,
+                    minimumAmountOut: 0n,
+                    referralTokenAccount: null,
+                })
+            await sendTransaction(svm, swapInstructions, user)
 
-            const userBaseAccount = await getAccount(
-                connection,
-                getAssociatedTokenAddressSync(
-                    baseMint.publicKey,
-                    user.publicKey,
-                    false,
-                    TOKEN_2022_PROGRAM_ID
-                ),
-                'confirmed',
-                TOKEN_2022_PROGRAM_ID
+            const userBaseAmount = await getToken2022Balance(
+                svm,
+                baseMint.address,
+                user.address
             )
-            expect(
-                new BN(userBaseAccount.amount.toString()).eq(
-                    quote.excludedTransferFeeAmountOut
-                )
-            ).toBe(true)
+            expect(userBaseAmount).toBe(quote.excludedTransferFeeAmountOut)
 
             const poolAfterSwap = await dbcClient.state.getPool(pool)
             expect(
-                poolAfterSwap!.poolState.quoteReserve.gte(
+                poolAfterSwap!.poolState.quoteReserve >=
                     configState!.migrationQuoteThreshold
-                )
             ).toBe(true)
             expect(poolAfterSwap!.poolState.isMigrated).toBe(0)
 
-            await fundSol(connection, deriveDbcPoolAuthority(), 1)
+            fundSol(svm, await deriveDbcPoolAuthority(), 1n)
 
-            const dammConfig = await createDammV2MigrationConfig(
-                connection,
-                admin
-            )
+            const dammConfig = await createDammV2MigrationConfig(svm, admin)
 
-            const {
-                transaction: migrateTx,
-                firstPositionNftKeypair,
-                secondPositionNftKeypair,
-            } = await dbcClient.migration.migrateToDammV2({
-                pool,
-                dammConfig,
-                payer: poolCreator.publicKey,
-            })
-            migrateTx.feePayer = poolCreator.publicKey
-            await sendAndConfirmTransaction(connection, migrateTx, [
-                poolCreator,
-                firstPositionNftKeypair,
-                secondPositionNftKeypair,
-            ])
+            const { instructions: migrateInstructions } =
+                await dbcClient.migration.migrateToDammV2({
+                    pool,
+                    dammConfig,
+                    payer: poolCreator,
+                })
+            await sendTransaction(svm, migrateInstructions, poolCreator)
 
             const poolAfterMigration = await dbcClient.state.getPool(pool)
             expect(poolAfterMigration!.poolState.isMigrated).toBe(1)
 
-            const dammPool = deriveDammV2PoolAddress(
+            const dammPool = await deriveDammV2PoolAddress(
                 dammConfig,
-                baseMint.publicKey,
+                baseMint.address,
                 quoteMint
             )
-            const dammPoolAccount = await connection.getAccountInfo(dammPool)
-            expect(dammPoolAccount).not.toBeNull()
+            expect(svm.getAccount(dammPool).exists).toBe(true)
         })
     }
 )

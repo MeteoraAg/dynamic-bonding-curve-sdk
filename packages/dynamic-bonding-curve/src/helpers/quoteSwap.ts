@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import {
     swapQuoteExactIn,
     swapQuoteExactOut,
@@ -51,16 +50,16 @@ function poolConfigFromParameters(
 
 /** The pool initialize_pool writes: the start price, no reserve, no swap and no volatility. */
 function initialVirtualPool(
-    sqrtStartPrice: BN,
-    activationPoint: BN
+    sqrtStartPrice: bigint,
+    activationPoint: bigint
 ): QuoteVirtualPool {
     return {
         poolState: {
             sqrtPrice: sqrtStartPrice,
-            quoteReserve: new BN(0),
+            quoteReserve: 0n,
             activationPoint,
             hasSwap: 0,
-            volatilityTracker: { volatilityAccumulator: new BN(0) },
+            volatilityTracker: { volatilityAccumulator: 0n },
         },
     }
 }
@@ -70,15 +69,15 @@ function quoteAtInitialization(
         (
             | {
                   swapMode?: SwapMode.ExactIn | SwapMode.PartialFill
-                  amountIn: BN
+                  amountIn: bigint
               }
             | {
                   swapMode: SwapMode.ExactOut
-                  amountOut: BN
+                  amountOut: bigint
               }
         )
 ): SwapQuote2Result {
-    const currentPoint = params.currentPoint ?? new BN(0)
+    const currentPoint = params.currentPoint ?? 0n
     // createConfig params carry quoteMint too; only a decoded PoolConfig has
     // migrationSqrtPrice
     const config =

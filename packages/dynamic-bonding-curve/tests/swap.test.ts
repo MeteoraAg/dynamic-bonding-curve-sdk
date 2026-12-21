@@ -1,108 +1,101 @@
 import {
-    Keypair,
-    PublicKey,
-    Connection,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
+    generateKeyPairSigner,
+    type Address,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
-import { buildTestCurveConfig, fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { buildTestCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
+import { createNativeMint } from './utils/token'
 import {
     ConfigParameters,
+    NATIVE_MINT,
     deriveDbcPoolAddress,
     DynamicBondingCurveClient,
 } from '../src'
-import { BN } from 'bn.js'
-import { NATIVE_MINT } from '@solana/spl-token'
-
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 
 describe('swap Tests', { timeout: 60000 }, () => {
-    let partner: Keypair
-    let user: Keypair
-    let poolCreator: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
+    let user: KeyPairSigner
+    let poolCreator: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
-    let config: Keypair
-    let pool: PublicKey
-    let baseMint: Keypair
+    let config: KeyPairSigner
+    let pool: Address
+    let baseMint: KeyPairSigner
     let curveConfig: ConfigParameters
 
     beforeEach(async () => {
-        partner = Keypair.generate()
-        user = Keypair.generate()
-        poolCreator = Keypair.generate()
-        config = Keypair.generate()
-        baseMint = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await generateKeyPairSigner()
+        user = await generateKeyPairSigner()
+        poolCreator = await generateKeyPairSigner()
+        config = await generateKeyPairSigner()
+        baseMint = await generateKeyPairSigner()
 
         for (const account of [partner, user, poolCreator]) {
-            await fundSol(connection, account.publicKey)
+            fundSol(svm, account.address)
         }
 
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
 
         curveConfig = buildTestCurveConfig()
 
         // Create config
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-        })
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+            })
 
-        createConfigTx.feePayer = partner.publicKey
-
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
+        await sendTransaction(svm, createConfigInstructions, partner)
 
         // Create pool
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: poolCreator,
+                poolCreator,
+            })
 
-        createPoolTx.feePayer = poolCreator.publicKey
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
 
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
-
-        pool = deriveDbcPoolAddress(
+        pool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
     })
 
     test('swap', async () => {
         const swapParam = {
-            amountIn: new BN(1000000000),
-            minimumAmountOut: new BN(1),
+            amountIn: 1000000000n,
+            minimumAmountOut: 1n,
             swapBaseForQuote: false,
-            owner: user.publicKey,
+            owner: user,
             pool: pool,
-            referralTokenAccount: null as PublicKey | null,
-            payer: user.publicKey,
+            referralTokenAccount: null as Address | null,
+            payer: user,
         }
 
-        const swapTx = await dbcClient.pool.swap(swapParam)
+        const { instructions } = await dbcClient.pool.swap(swapParam)
 
-        swapTx.feePayer = user.publicKey
-
-        await sendAndConfirmTransaction(connection, swapTx, [user])
+        await sendTransaction(svm, instructions, user)
 
         // Verify pool state after swap
         const virtualPool = await dbcClient.state.getPool(pool)
         expect(virtualPool).not.toBeNull()
-        expect(virtualPool!.poolState.quoteReserve.gt(new BN(0))).toBe(true)
+        expect(virtualPool!.poolState.quoteReserve > 0n).toBe(true)
     })
 })

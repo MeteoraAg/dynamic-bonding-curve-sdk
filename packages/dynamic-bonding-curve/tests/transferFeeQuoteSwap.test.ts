@@ -1,10 +1,9 @@
 import {
-    Connection,
-    Keypair,
-    PublicKey,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
-import BN from 'bn.js'
+    generateKeyPairSigner,
+    type Address,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { beforeAll, describe, expect, test } from 'vitest'
 import {
     ActivationType,
@@ -18,11 +17,9 @@ import {
     type PoolConfig,
     type VirtualPool,
 } from '../src'
-import {
-    buildTransferFeeQuoteCurveConfig,
-    fundSol,
-    LOCALNET_RPC_URL,
-} from './utils/common'
+import { buildTransferFeeQuoteCurveConfig, fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { initializeSVM, sendTransaction } from './utils/svm'
 import {
     createDbcTokenBadge,
     createTransferFeeQuoteMint,
@@ -30,7 +27,6 @@ import {
     mintToken2022,
 } from './utils/tokenBadgeFlow'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
 const QUOTE_TRANSFER_FEE_BPS = 100
 const SLIPPAGE_BPS = 50
 
@@ -38,68 +34,71 @@ describe(
     'swaps on a pool with a 100 bps transfer-fee quote mint',
     { timeout: 60000 },
     () => {
-        const client = new DynamicBondingCurveClient(connection, 'confirmed')
-        const user = Keypair.generate()
-        let quoteMint: PublicKey
-        let baseMint: PublicKey
-        let configAddress: PublicKey
-        let pool: PublicKey
+        let svm: LiteSVM
+        let client: DynamicBondingCurveClient
+        let user: KeyPairSigner
+        let quoteMint: Address
+        let baseMint: Address
+        let configAddress: Address
+        let pool: Address
 
         beforeAll(async () => {
-            const admin = Keypair.generate()
-            const operator = Keypair.generate()
-            const partner = Keypair.generate()
-            const baseMintKeypair = Keypair.generate()
-            const config = Keypair.generate()
+            svm = initializeSVM()
+            client = new DynamicBondingCurveClient(createSvmRpc(svm))
+            user = await generateKeyPairSigner()
+            const admin = await generateKeyPairSigner()
+            const operator = await generateKeyPairSigner()
+            const partner = await generateKeyPairSigner()
+            const baseMintKeypair = await generateKeyPairSigner()
+            const config = await generateKeyPairSigner()
             for (const account of [admin, operator, partner, user]) {
-                await fundSol(connection, account.publicKey)
+                fundSol(svm, account.address)
             }
 
             quoteMint = await createTransferFeeQuoteMint(
-                connection,
+                svm,
                 admin,
                 QUOTE_TRANSFER_FEE_BPS
             )
             const tokenBadge = await createDbcTokenBadge(
-                connection,
+                svm,
                 admin,
                 operator,
                 quoteMint
             )
             await mintToken2022(
-                connection,
+                svm,
                 admin,
                 quoteMint,
-                user.publicKey,
-                BigInt(100_000_000_000)
+                user.address,
+                100_000_000_000n
             )
 
-            const tx = await client.partner.createConfigAndPool({
-                config: config.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: partner.publicKey,
+            const { instructions } = await client.partner.createConfigAndPool({
+                config,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
                 quoteMint,
                 tokenBadge,
                 ...buildTransferFeeQuoteCurveConfig(),
                 preCreatePoolParam: {
-                    baseMint: baseMintKeypair.publicKey,
+                    baseMint: baseMintKeypair,
                     name: 'TEST',
                     symbol: 'TEST',
                     uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-                    poolCreator: partner.publicKey,
+                    poolCreator: partner,
                 },
             })
-            tx.feePayer = partner.publicKey
-            await sendAndConfirmTransaction(connection, tx, [
-                partner,
-                config,
-                baseMintKeypair,
-            ])
+            await sendTransaction(svm, instructions, partner)
 
-            baseMint = baseMintKeypair.publicKey
-            configAddress = config.publicKey
-            pool = deriveDbcPoolAddress(quoteMint, baseMint, configAddress)
+            baseMint = baseMintKeypair.address
+            configAddress = config.address
+            pool = await deriveDbcPoolAddress(
+                quoteMint,
+                baseMint,
+                configAddress
+            )
         })
 
         async function loadPoolState(): Promise<{
@@ -118,39 +117,35 @@ describe(
                 config: poolConfig,
                 slippageBps: SLIPPAGE_BPS,
                 currentPoint: await getCurrentPoint(
-                    connection,
+                    createSvmRpc(svm),
                     ActivationType.Timestamp
                 ),
-                ...(await getSwapQuoteTransferFees(connection, poolConfig, {
-                    baseMint,
-                })),
+                ...(await getSwapQuoteTransferFees(
+                    createSvmRpc(svm),
+                    poolConfig,
+                    {
+                        baseMint,
+                    }
+                )),
             }
         }
 
         async function balances() {
             return {
-                quote: await getToken2022Balance(
-                    connection,
-                    quoteMint,
-                    user.publicKey
-                ),
-                base: await getToken2022Balance(
-                    connection,
-                    baseMint,
-                    user.publicKey
-                ),
+                quote: await getToken2022Balance(svm, quoteMint, user.address),
+                base: await getToken2022Balance(svm, baseMint, user.address),
             }
         }
 
         const swapAccounts = () => ({
-            owner: user.publicKey,
+            owner: user,
             pool,
             referralTokenAccount: null,
-            payer: user.publicKey,
+            payer: user,
         })
 
         test('an ExactIn buy debits the quoted gross input and credits the quoted output', async () => {
-            const amountIn = new BN(1_000_000_000)
+            const amountIn = 1_000_000_000n
             const quote = client.pool.swapQuote2({
                 ...(await quoteContext()),
                 swapBaseForQuote: false,
@@ -162,67 +157,67 @@ describe(
                     { transferFeeBasisPoints: 100, maximumFee: U64_MAX },
                     amountIn
                 )
-            expect(quote.includedTransferFeeAmountIn.eq(amountIn)).toBe(true)
-            expect(quote.includedFeeInputAmount.eq(receivedByPool)).toBe(true)
+            expect(quote.includedTransferFeeAmountIn).toBe(amountIn)
+            expect(quote.includedFeeInputAmount).toBe(receivedByPool)
 
             const before = await balances()
-            const tx = await client.pool.swap2({
+            const { instructions: swapInstructions } = await client.pool.swap2({
                 ...swapAccounts(),
                 swapBaseForQuote: false,
                 swapMode: SwapMode.ExactIn,
                 amountIn,
                 minimumAmountOut: quote.minimumAmountOut,
             })
-            await sendAndConfirmTransaction(connection, tx, [user])
+            await sendTransaction(svm, swapInstructions, user)
             const after = await balances()
 
             expect(before.quote - after.quote).toBe(
-                BigInt(quote.includedTransferFeeAmountIn.toString())
+                quote.includedTransferFeeAmountIn
             )
             expect(after.base - before.base).toBe(
-                BigInt(quote.excludedTransferFeeAmountOut.toString())
+                quote.excludedTransferFeeAmountOut
             )
         })
 
         test('an ExactOut buy debits the quoted gross input and credits exactly the requested output', async () => {
-            const amountOut = new BN(1_000_000)
+            const amountOut = 1_000_000n
             const quote = client.pool.swapQuote2({
                 ...(await quoteContext()),
                 swapBaseForQuote: false,
                 swapMode: SwapMode.ExactOut,
                 amountOut,
             })
-            expect(quote.excludedTransferFeeAmountOut.eq(amountOut)).toBe(true)
+            expect(quote.excludedTransferFeeAmountOut).toBe(amountOut)
 
             const before = await balances()
-            const tx = await client.pool.swap2({
+            const { instructions: swapInstructions } = await client.pool.swap2({
                 ...swapAccounts(),
                 swapBaseForQuote: false,
                 swapMode: SwapMode.ExactOut,
                 amountOut,
                 maximumAmountIn: quote.maximumAmountIn,
             })
-            await sendAndConfirmTransaction(connection, tx, [user])
+            await sendTransaction(svm, swapInstructions, user)
             const after = await balances()
 
             expect(before.quote - after.quote).toBe(
-                BigInt(quote.includedTransferFeeAmountIn.toString())
+                quote.includedTransferFeeAmountIn
             )
-            expect(after.base - before.base).toBe(BigInt(amountOut.toString()))
+            expect(after.base - before.base).toBe(amountOut)
         })
 
         test('an ExactIn sell debits the base input and credits the output net of the quote transfer fee', async () => {
             // a sell needs base tokens and a price above the curve's start
-            const buyTx = await client.pool.swap2({
+            const { instructions: buyInstructions } = await client.pool.swap2({
                 ...swapAccounts(),
                 swapBaseForQuote: false,
                 swapMode: SwapMode.ExactIn,
-                amountIn: new BN(1_000_000_000),
-                minimumAmountOut: new BN(0),
+                amountIn: 1_000_000_000n,
+                minimumAmountOut: 0n,
             })
-            await sendAndConfirmTransaction(connection, buyTx, [user])
+            await sendTransaction(svm, buyInstructions, user)
 
-            const amountIn = new BN(500_000)
+            const amountIn = 500_000n
             const quote = client.pool.swapQuote2({
                 ...(await quoteContext()),
                 swapBaseForQuote: true,
@@ -230,31 +225,31 @@ describe(
                 amountIn,
             })
             expect(
-                quote.excludedTransferFeeAmountOut.lt(quote.outputAmount)
+                quote.excludedTransferFeeAmountOut < quote.outputAmount
             ).toBe(true)
             expect(
                 calculateTransferFeeExcludedAmount(
                     { transferFeeBasisPoints: 100, maximumFee: U64_MAX },
                     quote.outputAmount
-                ).amount.eq(quote.excludedTransferFeeAmountOut)
-            ).toBe(true)
+                ).amount
+            ).toBe(quote.excludedTransferFeeAmountOut)
 
             const before = await balances()
-            const tx = await client.pool.swap2({
+            const { instructions: swapInstructions } = await client.pool.swap2({
                 ...swapAccounts(),
                 swapBaseForQuote: true,
                 swapMode: SwapMode.ExactIn,
                 amountIn,
                 minimumAmountOut: quote.minimumAmountOut,
             })
-            await sendAndConfirmTransaction(connection, tx, [user])
+            await sendTransaction(svm, swapInstructions, user)
             const after = await balances()
 
             expect(before.base - after.base).toBe(
-                BigInt(quote.includedTransferFeeAmountIn.toString())
+                quote.includedTransferFeeAmountIn
             )
             expect(after.quote - before.quote).toBe(
-                BigInt(quote.excludedTransferFeeAmountOut.toString())
+                quote.excludedTransferFeeAmountOut
             )
         })
     }

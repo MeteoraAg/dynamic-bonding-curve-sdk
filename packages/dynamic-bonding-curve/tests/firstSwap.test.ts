@@ -1,13 +1,16 @@
 import {
-    Keypair,
-    PublicKey,
-    Transaction,
-    Connection,
-    SYSVAR_INSTRUCTIONS_PUBKEY,
-    sendAndConfirmTransaction,
-} from '@solana/web3.js'
+    address,
+    generateKeyPairSigner,
+    type Address,
+    type Instruction,
+    type KeyPairSigner,
+} from '@solana/kit'
+import type { LiteSVM } from 'litesvm'
 import { test, describe, beforeEach, expect } from 'vitest'
-import { fundSol, LOCALNET_RPC_URL } from './utils/common'
+import { fundSol } from './utils/common'
+import { createSvmRpc } from './utils/rpc'
+import { createNativeMint } from './utils/token'
+import { initializeSVM, sendTransaction } from './utils/svm'
 import {
     ActivationType,
     BaseFeeMode,
@@ -18,45 +21,52 @@ import {
     DammV2BaseFeeMode,
     DammV2DynamicFeeMode,
     deriveDbcPoolAddress,
+    DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     DynamicBondingCurveClient,
     FEE_DENOMINATOR,
     MigratedCollectFeeMode,
     MigrationFeeOption,
     MigrationOption,
+    NATIVE_MINT,
     TokenDecimal,
     TokenType,
     TokenAuthorityOption,
 } from '../src'
-import { BN } from 'bn.js'
-import { NATIVE_MINT } from '@solana/spl-token'
 import { bpsToFeeNumerator } from '../src/helpers'
 
-const connection = new Connection(LOCALNET_RPC_URL, 'confirmed')
+const SYSVAR_INSTRUCTIONS_ADDRESS = address(
+    'Sysvar1nstructions1111111111111111111111111'
+)
+
+const absDiff = (a: bigint, b: bigint) => (a > b ? a - b : b - a)
 
 describe('First Swap Tests', { timeout: 60000 }, () => {
-    let partner: Keypair
-    let user: Keypair
-    let poolCreator: Keypair
+    let svm: LiteSVM
+    let partner: KeyPairSigner
+    let user: KeyPairSigner
+    let poolCreator: KeyPairSigner
     let dbcClient: DynamicBondingCurveClient
-    let config: Keypair
-    let pool: PublicKey
-    let baseMint: Keypair
+    let config: KeyPairSigner
+    let pool: Address
+    let baseMint: KeyPairSigner
     let curveConfig: ConfigParameters
-    let cliffFeeNumerator: InstanceType<typeof BN>
-    let endFeeNumerator: InstanceType<typeof BN>
+    let cliffFeeNumerator: bigint
+    let endFeeNumerator: bigint
 
     beforeEach(async () => {
-        partner = Keypair.generate()
-        user = Keypair.generate()
-        poolCreator = Keypair.generate()
-        config = Keypair.generate()
-        baseMint = Keypair.generate()
+        svm = initializeSVM()
+        createNativeMint(svm)
+        partner = await generateKeyPairSigner()
+        user = await generateKeyPairSigner()
+        poolCreator = await generateKeyPairSigner()
+        config = await generateKeyPairSigner()
+        baseMint = await generateKeyPairSigner()
 
         for (const account of [partner, user, poolCreator]) {
-            await fundSol(connection, account.publicKey)
+            fundSol(svm, account.address)
         }
 
-        dbcClient = new DynamicBondingCurveClient(connection, 'confirmed')
+        dbcClient = new DynamicBondingCurveClient(createSvmRpc(svm))
 
         const startingFeeBps = 9000
         const endingFeeBps = 120
@@ -137,151 +147,130 @@ describe('First Swap Tests', { timeout: 60000 }, () => {
             liquidityWeights,
         })
 
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: config.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
+        const { instructions } = await dbcClient.partner.createConfig({
+            config,
+            feeClaimer: partner.address,
+            leftoverReceiver: partner.address,
+            payer: partner,
             quoteMint: NATIVE_MINT,
             ...curveConfig,
         })
 
-        createConfigTx.feePayer = partner.publicKey
+        await sendTransaction(svm, instructions, partner)
 
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            config,
-        ])
-
-        pool = deriveDbcPoolAddress(
+        pool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            baseMint.publicKey,
-            config.publicKey
+            baseMint.address,
+            config.address
         )
     })
 
     test('should charge min fee when using SDK createPoolWithFirstBuy (bundled tx)', async () => {
-        const amountIn = new BN(1_000_000_000) // 1 SOL
+        const amountIn = 1_000_000_000n // 1 SOL
 
-        const createPoolWithFirstBuyTx =
-            await dbcClient.creator.createPoolWithFirstBuy({
+        const { instructions } = await dbcClient.creator.createPoolWithFirstBuy(
+            {
                 createPoolParam: {
-                    baseMint: baseMint.publicKey,
-                    config: config.publicKey,
+                    baseMint,
+                    config: config.address,
                     name: 'TEST',
                     symbol: 'TEST',
                     uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-                    payer: poolCreator.publicKey,
-                    poolCreator: poolCreator.publicKey,
+                    payer: poolCreator,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     buyAmount: amountIn,
-                    minimumAmountOut: new BN(0),
+                    minimumAmountOut: 0n,
                     referralTokenAccount: null,
                 },
-            })
+            }
+        )
 
-        createPoolWithFirstBuyTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolWithFirstBuyTx, [
-            poolCreator,
-            baseMint,
-        ])
+        await sendTransaction(svm, instructions, poolCreator)
 
         const virtualPool = await dbcClient.state.getPool(pool)
         expect(virtualPool).not.toBeNull()
 
         const totalTradingFee =
-            virtualPool!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPool!.poolState.metrics.totalTradingQuoteFee
-            )
+            virtualPool!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPool!.poolState.metrics.totalTradingQuoteFee
 
-        const expectedFee = amountIn
-            .mul(endFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+        const expectedFee =
+            (amountIn * endFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
         // verify the fee charged is close to the expected min fee
-        const feeDiff = totalTradingFee.sub(expectedFee).abs()
-        expect(feeDiff.lte(new BN(1))).toBe(true)
+        const feeDiff = absDiff(totalTradingFee, expectedFee)
+        expect(feeDiff <= 1n).toBe(true)
     })
 
     test('should charge cliff fee for separate swap transaction using SDK swap()', async () => {
-        const createPoolTx = await dbcClient.creator.createPool({
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
-            name: 'TEST',
-            symbol: 'TEST',
-            uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
-        })
+        const { instructions: createPoolInstructions } =
+            await dbcClient.creator.createPool({
+                baseMint,
+                config: config.address,
+                name: 'TEST',
+                symbol: 'TEST',
+                uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
+                payer: poolCreator,
+                poolCreator,
+            })
 
-        createPoolTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolTx, [
-            baseMint,
-            poolCreator,
-        ])
+        await sendTransaction(svm, createPoolInstructions, poolCreator)
 
         const poolStateAfterCreate = await dbcClient.state.getPool(pool)
         expect(poolStateAfterCreate).not.toBeNull()
 
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
 
-        const swapTx = await dbcClient.pool.swap({
+        const { instructions: swapInstructions } = await dbcClient.pool.swap({
             amountIn,
-            minimumAmountOut: new BN(0),
+            minimumAmountOut: 0n,
             swapBaseForQuote: false,
-            owner: user.publicKey,
+            owner: user,
             pool,
             referralTokenAccount: null,
-            payer: user.publicKey,
+            payer: user,
         })
 
-        swapTx.feePayer = user.publicKey
-
-        await sendAndConfirmTransaction(connection, swapTx, [user])
+        await sendTransaction(svm, swapInstructions, user)
 
         const virtualPoolAfterSwap = await dbcClient.state.getPool(pool)
         expect(virtualPoolAfterSwap).not.toBeNull()
 
-        const expectedFee = amountIn
-            .mul(cliffFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+        const expectedFee =
+            (amountIn * cliffFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
         const totalTradingFee =
-            virtualPoolAfterSwap!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPoolAfterSwap!.poolState.metrics.totalTradingQuoteFee
-            )
+            virtualPoolAfterSwap!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPoolAfterSwap!.poolState.metrics.totalTradingQuoteFee
 
         // verify the fee charged is close to the expected cliff fee (in this case, the fee should be at most the cliff fee and at least 95% of it)
-        expect(totalTradingFee.lte(expectedFee)).toBe(true)
-        expect(
-            totalTradingFee.gte(expectedFee.mul(new BN(95)).div(new BN(100)))
-        ).toBe(true)
+        expect(totalTradingFee <= expectedFee).toBe(true)
+        expect(totalTradingFee >= (expectedFee * 95n) / 100n).toBe(true)
     })
 
     test('should charge cliff fee when swap bundled WITHOUT SYSVAR', async () => {
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
 
         const createPoolParam = {
-            baseMint: baseMint.publicKey,
-            config: config.publicKey,
+            baseMint,
+            config: config.address,
             name: 'TEST',
             symbol: 'TEST',
             uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-            payer: poolCreator.publicKey,
-            poolCreator: poolCreator.publicKey,
+            payer: poolCreator,
+            poolCreator,
         }
 
         const createPoolWithFirstBuyTx =
             await dbcClient.creator.createPoolWithFirstBuy({
                 createPoolParam,
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     buyAmount: amountIn,
-                    minimumAmountOut: new BN(0),
+                    minimumAmountOut: 0n,
                     referralTokenAccount: null,
                 },
             })
@@ -297,248 +286,215 @@ describe('First Swap Tests', { timeout: 60000 }, () => {
             createPoolWithFirstBuyTx.instructions.slice(createPoolIxCount)
 
         const swapIxWithoutSysvar = swapIxs.map((ix) => {
-            // remove SYSVAR_INSTRUCTIONS_PUBKEY from keys if present
-            const filteredKeys = ix.keys.filter(
-                (key) => !key.pubkey.equals(SYSVAR_INSTRUCTIONS_PUBKEY)
+            // remove SYSVAR_INSTRUCTIONS_ADDRESS from accounts if present
+            const filteredAccounts = ix.accounts?.filter(
+                (account) => account.address !== SYSVAR_INSTRUCTIONS_ADDRESS
             )
             return {
                 ...ix,
-                keys: filteredKeys,
+                accounts: filteredAccounts,
             }
         })
 
         // combine into single transaction without SYSVAR on swap instructions
-        const bundledTx = new Transaction()
-        bundledTx.add(...createPoolIxs)
-        swapIxWithoutSysvar.forEach((ix) =>
-            bundledTx.add({
-                programId: ix.programId,
-                keys: ix.keys,
-                data: ix.data,
-            })
+        await sendTransaction(
+            svm,
+            [...createPoolIxs, ...swapIxWithoutSysvar],
+            poolCreator
         )
-
-        bundledTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, bundledTx, [
-            poolCreator,
-            baseMint,
-        ])
 
         const virtualPool = await dbcClient.state.getPool(pool)
         expect(virtualPool).not.toBeNull()
 
         // calculate expected fee (cliff fee since no SYSVAR)
-        const expectedFee = amountIn
-            .mul(cliffFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+        const expectedFee =
+            (amountIn * cliffFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
         const totalTradingFee =
-            virtualPool!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPool!.poolState.metrics.totalTradingQuoteFee
-            )
+            virtualPool!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPool!.poolState.metrics.totalTradingQuoteFee
 
         // verify the fee charged is close to the expected cliff fee
-        const feeDiff = totalTradingFee.sub(expectedFee).abs()
-        expect(feeDiff.lte(new BN(1))).toBe(true)
+        const feeDiff = absDiff(totalTradingFee, expectedFee)
+        expect(feeDiff <= 1n).toBe(true)
     })
 
     test('second swap after bundled first swap should charge cliff fee', async () => {
-        const amountIn = new BN(1_000_000_000)
+        const amountIn = 1_000_000_000n
 
-        const createPoolWithFirstBuyTx =
-            await dbcClient.creator.createPoolWithFirstBuy({
+        const { instructions } = await dbcClient.creator.createPoolWithFirstBuy(
+            {
                 createPoolParam: {
-                    baseMint: baseMint.publicKey,
-                    config: config.publicKey,
+                    baseMint,
+                    config: config.address,
                     name: 'TEST',
                     symbol: 'TEST',
                     uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-                    payer: poolCreator.publicKey,
-                    poolCreator: poolCreator.publicKey,
+                    payer: poolCreator,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     buyAmount: amountIn,
-                    minimumAmountOut: new BN(0),
+                    minimumAmountOut: 0n,
                     referralTokenAccount: null,
                 },
-            })
+            }
+        )
 
-        createPoolWithFirstBuyTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolWithFirstBuyTx, [
-            poolCreator,
-            baseMint,
-        ])
+        await sendTransaction(svm, instructions, poolCreator)
 
         const virtualPoolAfterFirst = await dbcClient.state.getPool(pool)
         expect(virtualPoolAfterFirst).not.toBeNull()
 
         const firstSwapFee =
-            virtualPoolAfterFirst!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPoolAfterFirst!.poolState.metrics.totalTradingQuoteFee
-            )
-        const expectedFirstFee = amountIn
-            .mul(endFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+            virtualPoolAfterFirst!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPoolAfterFirst!.poolState.metrics.totalTradingQuoteFee
+        const expectedFirstFee =
+            (amountIn * endFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
-        const secondSwapTx = await dbcClient.pool.swap({
-            amountIn,
-            minimumAmountOut: new BN(0),
-            swapBaseForQuote: false,
-            owner: user.publicKey,
-            pool,
-            referralTokenAccount: null,
-            payer: user.publicKey,
-        })
+        const { instructions: secondSwapInstructions } =
+            await dbcClient.pool.swap({
+                amountIn,
+                minimumAmountOut: 0n,
+                swapBaseForQuote: false,
+                owner: user,
+                pool,
+                referralTokenAccount: null,
+                payer: user,
+            })
 
-        secondSwapTx.feePayer = user.publicKey
-
-        await sendAndConfirmTransaction(connection, secondSwapTx, [user])
+        await sendTransaction(svm, secondSwapInstructions, user)
 
         const virtualPoolAfterSecond = await dbcClient.state.getPool(pool)
         expect(virtualPoolAfterSecond).not.toBeNull()
 
         const totalFeeAfterSecond =
-            virtualPoolAfterSecond!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPoolAfterSecond!.poolState.metrics.totalTradingQuoteFee
-            )
-        const secondSwapFee = totalFeeAfterSecond.sub(firstSwapFee)
-        const expectedSecondFee = amountIn
-            .mul(cliffFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+            virtualPoolAfterSecond!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPoolAfterSecond!.poolState.metrics.totalTradingQuoteFee
+        const secondSwapFee = totalFeeAfterSecond - firstSwapFee
+        const expectedSecondFee =
+            (amountIn * cliffFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
         // verify first swap charged min fee
-        const firstFeeDiff = firstSwapFee.sub(expectedFirstFee).abs()
-        expect(firstFeeDiff.lte(new BN(1))).toBe(true)
+        const firstFeeDiff = absDiff(firstSwapFee, expectedFirstFee)
+        expect(firstFeeDiff <= 1n).toBe(true)
 
         // verify second swap charged a fee close to cliff fee (may be slightly lower due to fee decay over time)
-        expect(secondSwapFee.lte(expectedSecondFee)).toBe(true)
-        expect(
-            secondSwapFee.gte(
-                expectedSecondFee.mul(new BN(95)).div(new BN(100))
-            )
-        ).toBe(true)
+        expect(secondSwapFee <= expectedSecondFee).toBe(true)
+        expect(secondSwapFee >= (expectedSecondFee * 95n) / 100n).toBe(true)
 
         // Verify second swap fee is significantly higher than min fee (proving it's not using min fee)
-        expect(secondSwapFee.gt(expectedFirstFee.mul(new BN(10)))).toBe(true)
+        expect(secondSwapFee > expectedFirstFee * 10n).toBe(true)
     })
 
     test('omits the instructions sysvar when the config does not enable the min fee first swap', async () => {
-        const plainConfig = Keypair.generate()
-        const createConfigTx = await dbcClient.partner.createConfig({
-            config: plainConfig.publicKey,
-            feeClaimer: partner.publicKey,
-            leftoverReceiver: partner.publicKey,
-            payer: partner.publicKey,
-            quoteMint: NATIVE_MINT,
-            ...curveConfig,
-            enableFirstSwapWithMinFee: false,
-        })
-        createConfigTx.feePayer = partner.publicKey
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            partner,
-            plainConfig,
-        ])
+        const plainConfig = await generateKeyPairSigner()
+        const { instructions: createConfigInstructions } =
+            await dbcClient.partner.createConfig({
+                config: plainConfig,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: partner,
+                quoteMint: NATIVE_MINT,
+                ...curveConfig,
+                enableFirstSwapWithMinFee: false,
+            })
+        await sendTransaction(svm, createConfigInstructions, partner)
 
-        const newBaseMint = Keypair.generate()
+        const newBaseMint = await generateKeyPairSigner()
         const tx = await dbcClient.creator.createPoolWithFirstBuy({
             createPoolParam: {
-                baseMint: newBaseMint.publicKey,
-                config: plainConfig.publicKey,
+                baseMint: newBaseMint,
+                config: plainConfig.address,
                 name: 'TEST',
                 symbol: 'TEST',
                 uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-                payer: poolCreator.publicKey,
-                poolCreator: poolCreator.publicKey,
+                payer: poolCreator,
+                poolCreator,
             },
             firstBuyParam: {
-                buyer: poolCreator.publicKey,
-                buyAmount: new BN(1_000_000_000),
-                minimumAmountOut: new BN(0),
+                buyer: poolCreator,
+                buyAmount: 1_000_000_000n,
+                minimumAmountOut: 0n,
                 referralTokenAccount: null,
             },
         })
 
         const usesSysvar = tx.instructions.some((ix) =>
-            ix.keys.some((key) => key.pubkey.equals(SYSVAR_INSTRUCTIONS_PUBKEY))
+            ix.accounts?.some(
+                (account) => account.address === SYSVAR_INSTRUCTIONS_ADDRESS
+            )
         )
         expect(usesSysvar).toBe(false)
     })
 
     test('SDK createConfigAndPoolWithFirstBuy integration', async () => {
-        const newConfig = Keypair.generate()
-        const newBaseMint = Keypair.generate()
-        const amountIn = new BN(1_000_000_000)
+        const newConfig = await generateKeyPairSigner()
+        const newBaseMint = await generateKeyPairSigner()
+        const amountIn = 1_000_000_000n
 
-        const newPool = deriveDbcPoolAddress(
+        const newPool = await deriveDbcPoolAddress(
             NATIVE_MINT,
-            newBaseMint.publicKey,
-            newConfig.publicKey
+            newBaseMint.address,
+            newConfig.address
         )
 
-        const { createConfigTx, createPoolWithFirstBuyTx } =
+        const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
             await dbcClient.partner.createConfigAndPoolWithFirstBuy({
-                config: newConfig.publicKey,
-                feeClaimer: partner.publicKey,
-                leftoverReceiver: partner.publicKey,
-                payer: poolCreator.publicKey,
+                config: newConfig,
+                feeClaimer: partner.address,
+                leftoverReceiver: partner.address,
+                payer: poolCreator,
                 quoteMint: NATIVE_MINT,
                 ...curveConfig,
                 preCreatePoolParam: {
-                    baseMint: newBaseMint.publicKey,
+                    baseMint: newBaseMint,
                     name: 'TEST',
                     symbol: 'TEST',
                     uri: 'https://ipfs.io/ipfs/QmdcU6CRSNr6qYmyQAGjvFyZajEs9W1GH51rddCFw7S6p2',
-                    poolCreator: poolCreator.publicKey,
+                    poolCreator,
                 },
                 firstBuyParam: {
-                    buyer: poolCreator.publicKey,
+                    buyer: poolCreator,
                     buyAmount: amountIn,
-                    minimumAmountOut: new BN(0),
+                    minimumAmountOut: 0n,
                     referralTokenAccount: null,
                 },
             })
 
-        const dbcInstructions = (tx: Transaction) =>
-            tx.instructions.filter((ix) =>
-                ix.programId.equals(dbcClient.program.programId)
+        const dbcInstructions = (instructions: readonly Instruction[]) =>
+            instructions.filter(
+                (ix) => ix.programAddress === DYNAMIC_BONDING_CURVE_PROGRAM_ID
             )
-        expect(dbcInstructions(createConfigTx)).toHaveLength(1)
+        expect(dbcInstructions(createConfigInstructions)).toHaveLength(1)
         // initialize pool and the first buy
-        expect(dbcInstructions(createPoolWithFirstBuyTx)).toHaveLength(2)
+        expect(
+            dbcInstructions(createPoolWithFirstBuyInstructions)
+        ).toHaveLength(2)
 
-        createConfigTx.feePayer = poolCreator.publicKey
+        await sendTransaction(svm, createConfigInstructions, poolCreator)
 
-        await sendAndConfirmTransaction(connection, createConfigTx, [
-            poolCreator,
-            newConfig,
-        ])
-
-        createPoolWithFirstBuyTx.feePayer = poolCreator.publicKey
-
-        await sendAndConfirmTransaction(connection, createPoolWithFirstBuyTx, [
-            poolCreator,
-            newBaseMint,
-        ])
+        await sendTransaction(
+            svm,
+            createPoolWithFirstBuyInstructions,
+            poolCreator
+        )
 
         // verify pool was created
         const virtualPool = await dbcClient.state.getPool(newPool)
         expect(virtualPool).not.toBeNull()
 
         const totalTradingFee =
-            virtualPool!.poolState.metrics.totalProtocolQuoteFee.add(
-                virtualPool!.poolState.metrics.totalTradingQuoteFee
-            )
+            virtualPool!.poolState.metrics.totalProtocolQuoteFee +
+            virtualPool!.poolState.metrics.totalTradingQuoteFee
 
         // calculate expected fee (end/min fee for bundled swap)
-        const expectedFee = amountIn
-            .mul(endFeeNumerator)
-            .div(new BN(FEE_DENOMINATOR))
+        const expectedFee =
+            (amountIn * endFeeNumerator) / BigInt(FEE_DENOMINATOR)
 
         // verify the fee charged is close to the expected min fee
-        const feeDiff = totalTradingFee.sub(expectedFee).abs()
-        expect(feeDiff.lte(new BN(1))).toBe(true)
+        const feeDiff = absDiff(totalTradingFee, expectedFee)
+        expect(feeDiff <= 1n).toBe(true)
     })
 })

@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { mulDiv, sqrt, toNumerator } from '../utilsMath'
 import { SafeMath } from '../safeMath'
 import { FEE_DENOMINATOR, MAX_FEE_NUMERATOR, U64_MAX } from '../../constants'
@@ -8,12 +7,12 @@ import { getExcludedFeeAmount, getIncludedFeeAmount } from '../feeAmount'
 
 /** The rate limiter only applies to quote-to-base swaps inside maxLimiterDuration after activation. */
 export function isRateLimiterApplied(
-    currentPoint: BN,
-    activationPoint: BN,
+    currentPoint: bigint,
+    activationPoint: bigint,
     tradeDirection: TradeDirection,
-    maxLimiterDuration: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
+    maxLimiterDuration: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
 ): boolean {
     if (
         isZeroRateLimiter(referenceAmount, maxLimiterDuration, feeIncrementBps)
@@ -23,42 +22,45 @@ export function isRateLimiterApplied(
     if (tradeDirection === TradeDirection.BaseToQuote) {
         return false
     }
-    return currentPoint.lte(activationPoint.add(maxLimiterDuration))
+    return currentPoint <= activationPoint + maxLimiterDuration
 }
 
 export function isZeroRateLimiter(
-    referenceAmount: BN,
-    maxLimiterDuration: BN,
-    feeIncrementBps: BN
+    referenceAmount: bigint,
+    maxLimiterDuration: bigint,
+    feeIncrementBps: bigint
 ): boolean {
     return (
-        referenceAmount.isZero() &&
-        maxLimiterDuration.isZero() &&
-        feeIncrementBps.isZero()
+        referenceAmount === 0n &&
+        maxLimiterDuration === 0n &&
+        feeIncrementBps === 0n
     )
 }
 
 export function isNonZeroRateLimiter(
-    referenceAmount: BN,
-    maxLimiterDuration: BN,
-    feeIncrementBps: BN
+    referenceAmount: bigint,
+    maxLimiterDuration: bigint,
+    feeIncrementBps: bigint
 ): boolean {
     return (
-        !referenceAmount.isZero() &&
-        !maxLimiterDuration.isZero() &&
-        !feeIncrementBps.isZero()
+        referenceAmount !== 0n &&
+        maxLimiterDuration !== 0n &&
+        feeIncrementBps !== 0n
     )
 }
 
 /** Number of fee increments between the cliff fee and MAX_FEE_NUMERATOR. */
-export function getMaxIndex(cliffFeeNumerator: BN, feeIncrementBps: BN): BN {
+export function getMaxIndex(
+    cliffFeeNumerator: bigint,
+    feeIncrementBps: bigint
+): bigint {
     const deltaNumerator = SafeMath.sub(
-        new BN(MAX_FEE_NUMERATOR),
+        BigInt(MAX_FEE_NUMERATOR),
         cliffFeeNumerator
     )
     return SafeMath.div(
         deltaNumerator,
-        toNumerator(feeIncrementBps, new BN(FEE_DENOMINATOR))
+        toNumerator(feeIncrementBps, BigInt(FEE_DENOMINATOR))
     )
 }
 
@@ -67,13 +69,13 @@ export function getMaxIndex(cliffFeeNumerator: BN, feeIncrementBps: BN): BN {
  * [excluded fee amount, included fee amount, whether the included amount overflowed u64].
  */
 export function getCheckedAmounts(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
-): [BN, BN, boolean] {
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
+): [bigint, bigint, boolean] {
     const maxIndex = getMaxIndex(cliffFeeNumerator, feeIncrementBps)
-    const maxIndexInputAmount = maxIndex.addn(1).mul(referenceAmount)
-    const isOverflow = maxIndexInputAmount.gt(U64_MAX)
+    const maxIndexInputAmount = (maxIndex + 1n) * referenceAmount
+    const isOverflow = maxIndexInputAmount > U64_MAX
     const checkedIncludedFeeAmount = isOverflow ? U64_MAX : maxIndexInputAmount
     const checkedExcludedFeeAmount = getRateLimiterExcludedFeeAmount(
         cliffFeeNumerator,
@@ -91,25 +93,25 @@ export function getCheckedAmounts(
  * dynamic fee.
  */
 export function getFeeNumeratorFromExcludedAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    excludedFeeAmount: BN
-): BN {
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    excludedFeeAmount: bigint
+): bigint {
     const excludedFeeReferenceAmount = getRateLimiterExcludedFeeAmount(
         cliffFeeNumerator,
         referenceAmount,
         feeIncrementBps,
         referenceAmount
     )
-    if (excludedFeeAmount.lte(excludedFeeReferenceAmount)) {
+    if (excludedFeeAmount <= excludedFeeReferenceAmount) {
         return cliffFeeNumerator
     }
 
     const [checkedExcludedFeeAmount, checkedIncludedFeeAmount, isOverflow] =
         getCheckedAmounts(cliffFeeNumerator, referenceAmount, feeIncrementBps)
 
-    if (excludedFeeAmount.eq(checkedExcludedFeeAmount)) {
+    if (excludedFeeAmount === checkedExcludedFeeAmount) {
         return getFeeNumeratorFromIncludedAmount(
             cliffFeeNumerator,
             referenceAmount,
@@ -118,8 +120,8 @@ export function getFeeNumeratorFromExcludedAmount(
         )
     }
 
-    let includedFeeAmount: BN
-    if (excludedFeeAmount.lt(checkedExcludedFeeAmount)) {
+    let includedFeeAmount: bigint
+    if (excludedFeeAmount < checkedExcludedFeeAmount) {
         // With x0 the reference amount, c the cliff fee, i the fee increment,
         // d the fee denominator and input_amount = x0 * (a + 1):
         //   fee = input_amount * (c + i * (input_amount / x0 - 1) / 2) / d
@@ -128,18 +130,18 @@ export function getFeeNumeratorFromExcludedAmount(
         //   i * input_amount^2 - (2*d*x0 + i*x0 - 2*c*x0) * input_amount + 2*ex*d*x0 = 0
         // The smaller root is the input amount, because the larger one lies
         // past x0 * (max_index + 1), where the fee is already capped.
-        const two = new BN(2)
-        const i = toNumerator(feeIncrementBps, new BN(FEE_DENOMINATOR))
+        const two = 2n
+        const i = toNumerator(feeIncrementBps, BigInt(FEE_DENOMINATOR))
         const x0 = referenceAmount
-        const d = new BN(FEE_DENOMINATOR)
+        const d = BigInt(FEE_DENOMINATOR)
         const c = cliffFeeNumerator
-        const y = two.mul(d).mul(x0).add(i.mul(x0)).sub(two.mul(c).mul(x0))
-        const z = two.mul(excludedFeeAmount).mul(d).mul(x0)
-        const discriminant = y.mul(y).sub(new BN(4).mul(i).mul(z))
-        const wholePeriodsInput = y.sub(sqrt(discriminant)).div(two.mul(i))
+        const y = two * d * x0 + i * x0 - two * c * x0
+        const z = two * excludedFeeAmount * d * x0
+        const discriminant = y * y - 4n * i * z
+        const wholePeriodsInput = (y - sqrt(discriminant)) / (two * i)
 
         // the integer root falls short of ex; the remainder pays the fee of the next tier
-        const aPlusOne = wholePeriodsInput.div(x0)
+        const aPlusOne = wholePeriodsInput / x0
         const excludedFeeRemainingAmount = SafeMath.sub(
             excludedFeeAmount,
             getRateLimiterExcludedFeeAmount(
@@ -150,10 +152,10 @@ export function getFeeNumeratorFromExcludedAmount(
             )
         )
         const [includedFeeRemainingAmount] = getIncludedFeeAmount(
-            c.add(i.mul(aPlusOne)),
+            c + i * aPlusOne,
             excludedFeeRemainingAmount
         )
-        includedFeeAmount = wholePeriodsInput.add(includedFeeRemainingAmount)
+        includedFeeAmount = wholePeriodsInput + includedFeeRemainingAmount
     } else {
         if (isOverflow) {
             throw new Error(ProgramError.MathOverflow)
@@ -164,22 +166,21 @@ export function getFeeNumeratorFromExcludedAmount(
             checkedExcludedFeeAmount
         )
         const [includedFeeRemainingAmount] = getIncludedFeeAmount(
-            new BN(MAX_FEE_NUMERATOR),
+            BigInt(MAX_FEE_NUMERATOR),
             excludedFeeRemainingAmount
         )
-        includedFeeAmount = checkedIncludedFeeAmount.add(
-            includedFeeRemainingAmount
-        )
+        includedFeeAmount =
+            checkedIncludedFeeAmount + includedFeeRemainingAmount
     }
 
     const tradingFee = SafeMath.sub(includedFeeAmount, excludedFeeAmount)
     const feeNumerator = mulDiv(
         tradingFee,
-        new BN(FEE_DENOMINATOR),
+        BigInt(FEE_DENOMINATOR),
         includedFeeAmount,
         Rounding.Up
     )
-    if (feeNumerator.lt(cliffFeeNumerator)) {
+    if (feeNumerator < cliffFeeNumerator) {
         throw new Error(ProgramError.UndeterminedError)
     }
     return feeNumerator
@@ -187,11 +188,11 @@ export function getFeeNumeratorFromExcludedAmount(
 
 /** Amount after the rate limiter fee for an amount that includes it. */
 export function getRateLimiterExcludedFeeAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    includedFeeAmount: BN
-): BN {
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    includedFeeAmount: bigint
+): bigint {
     const feeNumerator = getFeeNumeratorFromIncludedAmount(
         cliffFeeNumerator,
         referenceAmount,
@@ -203,10 +204,10 @@ export function getRateLimiterExcludedFeeAmount(
 
 /** The output of a swap of exactly the reference amount, which pays the cliff fee. */
 export function getMaxOutAmountWithMinBaseFee(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN
-): BN {
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint
+): bigint {
     return getRateLimiterExcludedFeeAmount(
         cliffFeeNumerator,
         referenceAmount,
@@ -220,52 +221,45 @@ export function getMaxOutAmountWithMinBaseFee(
  * amount above the first pays one more fee increment, up to the maximum fee.
  */
 export function getFeeNumeratorFromIncludedAmount(
-    cliffFeeNumerator: BN,
-    referenceAmount: BN,
-    feeIncrementBps: BN,
-    includedFeeAmount: BN
-): BN {
-    if (includedFeeAmount.lte(referenceAmount)) {
+    cliffFeeNumerator: bigint,
+    referenceAmount: bigint,
+    feeIncrementBps: bigint,
+    includedFeeAmount: bigint
+): bigint {
+    if (includedFeeAmount <= referenceAmount) {
         return cliffFeeNumerator
     }
 
     const c = cliffFeeNumerator
-    const diff = includedFeeAmount.sub(referenceAmount)
-    const a = diff.div(referenceAmount)
-    const b = diff.mod(referenceAmount)
+    const diff = includedFeeAmount - referenceAmount
+    const a = diff / referenceAmount
+    const b = diff % referenceAmount
     const maxIndex = getMaxIndex(cliffFeeNumerator, feeIncrementBps)
-    const i = toNumerator(feeIncrementBps, new BN(FEE_DENOMINATOR))
+    const i = toNumerator(feeIncrementBps, BigInt(FEE_DENOMINATOR))
     const x0 = referenceAmount
-    const one = new BN(1)
-    const two = new BN(2)
+    const one = 1n
+    const two = 2n
 
-    let tradingFeeNumerator: BN
-    if (a.lt(maxIndex)) {
-        const numerator1 = c
-            .add(c.mul(a))
-            .add(i.mul(a).mul(a.add(one)).div(two))
-        const numerator2 = c.add(i.mul(a.add(one)))
-        tradingFeeNumerator = x0.mul(numerator1).add(b.mul(numerator2))
+    let tradingFeeNumerator: bigint
+    if (a < maxIndex) {
+        const numerator1 = c + c * a + (i * a * (a + one)) / two
+        const numerator2 = c + i * (a + one)
+        tradingFeeNumerator = x0 * numerator1 + b * numerator2
     } else {
-        const numerator1 = c
-            .add(c.mul(maxIndex))
-            .add(i.mul(maxIndex).mul(maxIndex.add(one)).div(two))
-        const leftAmount = a.sub(maxIndex).mul(x0).add(b)
-        tradingFeeNumerator = x0
-            .mul(numerator1)
-            .add(leftAmount.mul(new BN(MAX_FEE_NUMERATOR)))
+        const numerator1 =
+            c + c * maxIndex + (i * maxIndex * (maxIndex + one)) / two
+        const leftAmount = (a - maxIndex) * x0 + b
+        tradingFeeNumerator =
+            x0 * numerator1 + leftAmount * BigInt(MAX_FEE_NUMERATOR)
     }
 
-    const denominator = new BN(FEE_DENOMINATOR)
-    const tradingFee = tradingFeeNumerator
-        .add(denominator)
-        .sub(one)
-        .div(denominator)
+    const denominator = BigInt(FEE_DENOMINATOR)
+    const tradingFee = (tradingFeeNumerator + denominator - one) / denominator
 
     // numerator = trading_fee * FEE_DENOMINATOR / input_amount, rounded up
     return mulDiv(
         tradingFee,
-        new BN(FEE_DENOMINATOR),
+        BigInt(FEE_DENOMINATOR),
         includedFeeAmount,
         Rounding.Up
     )

@@ -1,4 +1,17 @@
-import { PublicKey, SystemProgram, Transaction } from '@solana/web3.js'
+import {
+    AccountRole,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
+import {
+    getClaimCreatorTradingFee2Instruction,
+    getClaimCreatorTradingFeeInstruction,
+    getCreateVirtualPoolMetadataInstruction,
+    getCreatorWithdrawSurplusInstruction,
+    getTransferPoolCreatorInstruction,
+} from '../generated/dynamic-bonding-curve'
 import {
     type ClaimCreatorTradingFeeParams,
     type ClaimCreatorTradingFeeToReceiverParams,
@@ -23,6 +36,7 @@ import {
     assertConfigAllowsNewPool,
     hasMintAuthority,
     validateMinimumLockedLiquidity,
+    withRemainingAccounts,
 } from '../helpers'
 import { getFeeSchedulerMinBaseFeeNumerator } from '../math/poolFees/feeScheduler'
 import {
@@ -30,20 +44,19 @@ import {
     MIN_FEE_NUMERATOR,
     MIN_LOCKED_LIQUIDITY_BPS,
 } from '../constants'
-import BN from 'bn.js'
 
-function toFirstBuyParams<T extends { receiver: PublicKey }>(
-    buyer: PublicKey,
+function toFirstBuyParams<T extends { receiver: Address }>(
+    buyer: TransactionSigner,
     params: T
-): T & { buyer: PublicKey } {
+): T & { buyer: TransactionSigner } {
     return { buyer, ...params }
 }
 
 export class CreatorService extends DynamicBondingCurveProgram {
-    private async fetchConfigForNewPool(config: PublicKey) {
+    private async fetchConfigForNewPool(config: Address) {
         const found = await this.state.getPoolConfigWithKind(config)
         if (!found) {
-            throw new Error(`Pool config not found: ${config.toBase58()}`)
+            throw new Error(`Pool config not found: ${config}`)
         }
         return found
     }
@@ -89,7 +102,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
             baseFee.thirdFactor,
             baseFee.baseFeeMode
         )
-        if (minBaseFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR))) {
+        if (minBaseFeeNumerator < BigInt(MIN_FEE_NUMERATOR)) {
             throw new Error(
                 `Config minimum base fee numerator ${minBaseFeeNumerator.toString()} is below ${MIN_FEE_NUMERATOR}`
             )
@@ -98,7 +111,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
 
     /** The config a standard pool is created from. */
     private async getPoolConfigForNewPool(
-        config: PublicKey
+        config: Address
     ): Promise<PoolConfig> {
         const { poolConfig, transferHookConfig } =
             await this.fetchConfigForNewPool(config)
@@ -116,9 +129,9 @@ export class CreatorService extends DynamicBondingCurveProgram {
      * `transferHookProgram` must match the config's when given.
      */
     private async getTransferHookPoolConfigForNewPool(
-        config: PublicKey,
-        transferHookProgram?: PublicKey
-    ): Promise<{ poolConfig: PoolConfig; transferHookProgram: PublicKey }> {
+        config: Address,
+        transferHookProgram?: Address
+    ): Promise<{ poolConfig: PoolConfig; transferHookProgram: Address }> {
         const { poolConfig, transferHookConfig } =
             await this.fetchConfigForNewPool(config)
         if (!transferHookConfig) {
@@ -128,10 +141,10 @@ export class CreatorService extends DynamicBondingCurveProgram {
         }
         if (
             transferHookProgram &&
-            !transferHookConfig.transferHookProgram.equals(transferHookProgram)
+            transferHookConfig.transferHookProgram !== transferHookProgram
         ) {
             throw new Error(
-                `Transfer hook program does not match config: expected ${transferHookConfig.transferHookProgram.toBase58()}`
+                `Transfer hook program does not match config: expected ${transferHookConfig.transferHookProgram}`
             )
         }
         this.assertNewPoolAllowed(poolConfig, true)
@@ -144,7 +157,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
     private async createPoolWithFirstBuys(
         createPoolParam: CreatePoolParams,
         firstBuys: (FirstBuyParams | undefined)[]
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const poolConfig = await this.getPoolConfigForNewPool(
             createPoolParam.config
         )
@@ -154,32 +167,32 @@ export class CreatorService extends DynamicBondingCurveProgram {
             // a legacy config was never checked against the transfer fee rules
             poolConfig.version !== LEGACY_CONFIG_VERSION
         )
-        const transaction = await this.buildCreatePoolTx(
+        const instructions = await this.buildCreatePool(
             createPoolParam,
             poolConfig.tokenType,
             quote
         )
         for (const firstBuy of firstBuys) {
-            if (firstBuy && firstBuy.buyAmount.gt(new BN(0))) {
-                transaction.add(
-                    await this.buildSwapBuyTx(
+            if (firstBuy && firstBuy.buyAmount > 0n) {
+                instructions.push(
+                    ...(await this.buildSwapBuy(
                         firstBuy,
-                        createPoolParam.baseMint,
+                        createPoolParam.baseMint.address,
                         createPoolParam.config,
                         poolConfig.tokenType,
                         quote,
                         poolConfig.enableFirstSwapWithMinFee === 1
-                    )
+                    ))
                 )
             }
         }
-        return transaction
+        return { instructions }
     }
 
     private async createPoolWithTransferHookFirstBuys(
         createPoolParam: CreatePoolWithTransferHookParams,
         firstBuys: (FirstBuyWithTransferHookParams | undefined)[]
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { poolConfig, transferHookProgram } =
             await this.getTransferHookPoolConfigForNewPool(
                 createPoolParam.config,
@@ -190,51 +203,59 @@ export class CreatorService extends DynamicBondingCurveProgram {
             createPoolParam.tokenBadge,
             false
         )
-        const transaction = await this.buildCreatePoolWithTransferHookTx(
+        const instructions = await this.buildCreatePoolWithTransferHook(
             createPoolParam,
             transferHookProgram,
             quote
         )
         for (const firstBuy of firstBuys) {
-            if (firstBuy && firstBuy.buyAmount.gt(new BN(0))) {
-                transaction.add(
-                    await this.buildSwap2WithTransferHookBuyTx(
+            if (firstBuy && firstBuy.buyAmount > 0n) {
+                instructions.push(
+                    ...(await this.buildSwap2WithTransferHookBuy(
                         firstBuy,
-                        createPoolParam.baseMint,
+                        createPoolParam.baseMint.address,
                         createPoolParam.config,
                         quote,
                         poolConfig.enableFirstSwapWithMinFee === 1
-                    )
+                    ))
                 )
             }
         }
-        return transaction
+        return { instructions }
     }
 
     async createPoolMetadata(
         params: CreateVirtualPoolMetadataParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { virtualPool, name, website, logo, creator, payer } = params
+        const { eventAuthority, program } = await this.programAccounts()
 
-        return this.program.methods
-            .createVirtualPoolMetadata({
-                padding: new Array(96).fill(0),
-                name,
-                website,
-                logo,
-            })
-            .accountsPartial({
-                virtualPool,
-                virtualPoolMetadata: deriveDbcPoolMetadata(virtualPool),
-                creator,
-                payer,
-                systemProgram: SystemProgram.programId,
-            })
-            .transaction()
+        return {
+            instructions: [
+                getCreateVirtualPoolMetadataInstruction({
+                    virtualPool,
+                    virtualPoolMetadata:
+                        await deriveDbcPoolMetadata(virtualPool),
+                    creator,
+                    payer,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                    eventAuthority,
+                    program,
+                    metadata: {
+                        padding: new Uint8Array(96),
+                        name,
+                        website,
+                        logo,
+                    },
+                }),
+            ],
+        }
     }
 
     /** Build a transaction that initializes a pool from an existing config. */
-    async createPool(params: CreatePoolParams): Promise<Transaction> {
+    async createPool(
+        params: CreatePoolParams
+    ): Promise<{ instructions: Instruction[] }> {
         return this.createPoolWithFirstBuys(params, [])
     }
 
@@ -244,14 +265,14 @@ export class CreatorService extends DynamicBondingCurveProgram {
      */
     async createPoolWithTransferHook(
         params: CreatePoolWithTransferHookParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         return this.createPoolWithTransferHookFirstBuys(params, [])
     }
 
     /** Build one transaction that initializes a pool and appends the first buy when buyAmount is above zero. */
     async createPoolWithFirstBuy(
         params: CreatePoolWithFirstBuyParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { createPoolParam, firstBuyParam } = params
         return this.createPoolWithFirstBuys(createPoolParam, [firstBuyParam])
     }
@@ -259,7 +280,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
     /** createPoolWithFirstBuy for a transfer-hook config. */
     async createPoolWithFirstBuyWithTransferHook(
         params: CreatePoolWithFirstBuyWithTransferHookParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { createPoolParam, firstBuyParam } = params
         return this.createPoolWithTransferHookFirstBuys(createPoolParam, [
             firstBuyParam,
@@ -269,7 +290,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
     /** Build one transaction that initializes a pool and appends the partner's and the creator's first buys. */
     async createPoolWithPartnerAndCreatorFirstBuy(
         params: CreatePoolWithPartnerAndCreatorFirstBuyParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { createPoolParam, partnerFirstBuyParam, creatorFirstBuyParam } =
             params
         return this.createPoolWithFirstBuys(createPoolParam, [
@@ -289,7 +310,7 @@ export class CreatorService extends DynamicBondingCurveProgram {
     /** createPoolWithPartnerAndCreatorFirstBuy for a transfer-hook config. */
     async createPoolWithPartnerAndCreatorFirstBuyWithTransferHook(
         params: CreatePoolWithPartnerAndCreatorFirstBuyWithTransferHookParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { createPoolParam, partnerFirstBuyParam, creatorFirstBuyParam } =
             params
         return this.createPoolWithTransferHookFirstBuys(createPoolParam, [
@@ -306,10 +327,10 @@ export class CreatorService extends DynamicBondingCurveProgram {
         ])
     }
 
-    private async claimTradingFeeTx(
+    private async buildClaimTradingFee(
         params: ClaimCreatorTradingFeeToReceiverParams,
         transferHook: boolean
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { creator, maxBaseAmount, maxQuoteAmount } = params
         const { accounts, hook, preInstructions, postInstructions } =
             await this.prepareTradingFeeClaim({
@@ -322,20 +343,35 @@ export class CreatorService extends DynamicBondingCurveProgram {
             })
 
         if (!hook) {
-            return this.program.methods
-                .claimCreatorTradingFee(maxBaseAmount, maxQuoteAmount)
-                .accountsPartial({ ...accounts, creator })
-                .preInstructions(preInstructions)
-                .postInstructions(postInstructions)
-                .transaction()
+            return {
+                instructions: [
+                    ...preInstructions,
+                    getClaimCreatorTradingFeeInstruction({
+                        ...accounts,
+                        creator,
+                        maxBaseAmount,
+                        maxQuoteAmount,
+                    }),
+                    ...postInstructions,
+                ],
+            }
         }
-        return this.program.methods
-            .claimCreatorTradingFee2(maxBaseAmount, maxQuoteAmount, hook.info)
-            .accountsPartial({ ...accounts, creator })
-            .remainingAccounts(hook.accounts)
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                withRemainingAccounts(
+                    getClaimCreatorTradingFee2Instruction({
+                        ...accounts,
+                        creator,
+                        maxBaseAmount,
+                        maxQuoteAmount,
+                        transferHookAccountsInfo: hook.info,
+                    }),
+                    hook.accounts
+                ),
+                ...postInstructions,
+            ],
+        }
     }
 
     /**
@@ -345,9 +381,9 @@ export class CreatorService extends DynamicBondingCurveProgram {
      */
     async claimCreatorTradingFee(
         params: ClaimCreatorTradingFeeParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(
-            { ...params, receiver: params.receiver ?? params.creator },
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(
+            { ...params, receiver: params.receiver ?? params.creator.address },
             false
         )
     }
@@ -355,30 +391,31 @@ export class CreatorService extends DynamicBondingCurveProgram {
     /** claimCreatorTradingFee with a required receiver. */
     async claimCreatorTradingFeeToReceiver(
         params: ClaimCreatorTradingFeeToReceiverParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(params, false)
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(params, false)
     }
 
     /** claimCreatorTradingFeeToReceiver for a pool whose base mint has a transfer hook. */
     async claimCreatorTradingFee2(
         params: ClaimCreatorTradingFeeToReceiverParams
-    ): Promise<Transaction> {
-        return this.claimTradingFeeTx(params, true)
+    ): Promise<{ instructions: Instruction[] }> {
+        return this.buildClaimTradingFee(params, true)
     }
 
     async creatorWithdrawSurplus(
         params: CreatorWithdrawSurplusParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { creator, pool } = params
         const { accounts, preInstructions, postInstructions } =
             await this.resolveWithdrawAccounts(pool, creator)
 
-        return this.program.methods
-            .creatorWithdrawSurplus()
-            .accountsPartial({ ...accounts, creator })
-            .preInstructions(preInstructions)
-            .postInstructions(postInstructions)
-            .transaction()
+        return {
+            instructions: [
+                ...preInstructions,
+                getCreatorWithdrawSurplusInstruction({ ...accounts, creator }),
+                ...postInstructions,
+            ],
+        }
     }
 
     /**
@@ -387,44 +424,47 @@ export class CreatorService extends DynamicBondingCurveProgram {
      */
     async transferPoolCreator(
         params: TransferPoolCreatorParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, creator, newCreator } = params
-        if (newCreator.equals(creator)) {
+        if (newCreator === creator.address) {
             throw new Error('newCreator must differ from creator')
         }
 
         const virtualPool = await this.state.getPool(pool)
         if (!virtualPool) {
-            throw new Error(`Pool not found: ${pool.toString()}`)
+            throw new Error(`Pool not found: ${pool}`)
         }
 
         // read only for a pool already migrated to DAMM v1
-        const migrationMetadata = deriveDammV1MigrationMetadataAddress(pool)
-        return this.program.methods
-            .transferPoolCreator()
-            .accountsPartial({
-                virtualPool: pool,
-                newCreator,
-                config: virtualPool.poolState.config,
-                creator,
-            })
-            .remainingAccounts([
-                {
-                    isSigner: false,
-                    isWritable: false,
-                    pubkey: migrationMetadata,
-                },
-            ])
-            .transaction()
+        const migrationMetadata =
+            await deriveDammV1MigrationMetadataAddress(pool)
+        const { eventAuthority, program } = await this.programAccounts()
+        return {
+            instructions: [
+                withRemainingAccounts(
+                    getTransferPoolCreatorInstruction({
+                        virtualPool: pool,
+                        newCreator,
+                        config: virtualPool.poolState.config,
+                        creator,
+                        eventAuthority,
+                        program,
+                    }),
+                    [{ address: migrationMetadata, role: AccountRole.READONLY }]
+                ),
+            ],
+        }
     }
 
     async creatorWithdrawMigrationFee(
         params: WithdrawMigrationFeeParams
-    ): Promise<Transaction> {
-        return this.buildWithdrawMigrationFeeTx(
-            'creator',
-            params.pool,
-            params.sender
-        )
+    ): Promise<{ instructions: Instruction[] }> {
+        return {
+            instructions: await this.buildWithdrawMigrationFee(
+                'creator',
+                params.pool,
+                params.sender
+            ),
+        }
     }
 }

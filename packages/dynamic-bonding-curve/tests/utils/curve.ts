@@ -5,6 +5,7 @@ import {
     MAX_CURVE_POINT,
     MigrationFeeOption,
     MigrationOption,
+    NATIVE_MINT,
     TokenAuthorityOption,
     TokenDecimal,
     TokenType,
@@ -18,8 +19,6 @@ import {
     type MigrationConfig,
     type TokenConfig,
 } from '../../src'
-import { Keypair } from '@solana/web3.js'
-import BN from 'bn.js'
 import { expect } from 'vitest'
 
 export type CurveParamsOverrides = {
@@ -98,15 +97,16 @@ export function expectProgramValidCurve(config: ConfigParameters) {
     expect(config.curve.length).toBeLessThanOrEqual(MAX_CURVE_POINT)
     let previous = config.sqrtStartPrice
     for (const point of config.curve) {
-        expect(point.sqrtPrice.gt(previous)).toBe(true)
-        expect(point.liquidity.gt(new BN(0))).toBe(true)
+        expect(point.sqrtPrice > previous).toBe(true)
+        expect(point.liquidity > 0n).toBe(true)
         previous = point.sqrtPrice
     }
-    expect(config.migrationQuoteThreshold.gt(new BN(0))).toBe(true)
+    expect(config.migrationQuoteThreshold > 0n).toBe(true)
     expect(() =>
         validateConfigParameters({
             ...config,
-            leftoverReceiver: Keypair.generate().publicKey,
+            // validation rejects only the default address
+            leftoverReceiver: NATIVE_MINT,
         })
     ).not.toThrow()
 }

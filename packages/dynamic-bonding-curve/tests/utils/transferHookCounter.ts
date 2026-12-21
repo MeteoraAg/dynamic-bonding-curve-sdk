@@ -1,131 +1,144 @@
-import { AnchorProvider, Program, Wallet } from '@coral-xyz/anchor'
 import {
-    ASSOCIATED_TOKEN_PROGRAM_ID,
-    TOKEN_2022_PROGRAM_ID,
-} from '@solana/spl-token'
+    AccountRole,
+    address,
+    getAddressEncoder,
+    getProgramDerivedAddress,
+    getU32Decoder,
+    type AccountMeta,
+    type AccountSignerMeta,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
 import {
-    AccountMeta,
-    Commitment,
-    Connection,
-    PublicKey,
-    SystemProgram,
-} from '@solana/web3.js'
+    ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+    TOKEN_2022_PROGRAM_ADDRESS,
+} from '@solana-program/token-2022'
+import type { LiteSVM } from 'litesvm'
+import type { TransferHookRemainingAccounts } from '../../src'
 import {
     AccountsType,
-    TransferHookAccountsInfo,
-    type TransferHookRemainingAccounts,
-} from '../../src'
-import type { TransferHookCounter } from '../idl/transfer-hook-counter/idl'
-import TransferHookCounterIDL from '../idl/transfer-hook-counter/idl.json'
+    type TransferHookAccountsInfo,
+} from '../../src/generated/dynamic-bonding-curve'
 
-export const TRANSFER_HOOK_COUNTER_PROGRAM_ID = new PublicKey(
+export const TRANSFER_HOOK_COUNTER_PROGRAM_ID = address(
     'EBZDYx7599krFc4m2govwBdZcicr4GgepqC78m71nsHS'
 )
 
-export function deriveExtraAccountMetaList(mint: PublicKey): PublicKey {
-    const [extraAccountMetaList] = PublicKey.findProgramAddressSync(
-        [Buffer.from('extra-account-metas'), mint.toBuffer()],
-        TRANSFER_HOOK_COUNTER_PROGRAM_ID
-    )
+// Discriminators from tests/idl/transfer-hook-counter/idl.json.
+const INITIALIZE_EXTRA_ACCOUNT_META_LIST_DISCRIMINATOR = new Uint8Array([
+    92, 197, 174, 197, 41, 124, 19, 3,
+])
+const COUNTER_ACCOUNT_DISCRIMINATOR_LENGTH = 8
+
+export async function deriveExtraAccountMetaList(
+    mint: Address
+): Promise<Address> {
+    const [extraAccountMetaList] = await getProgramDerivedAddress({
+        programAddress: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+        seeds: ['extra-account-metas', getAddressEncoder().encode(mint)],
+    })
 
     return extraAccountMetaList
 }
 
-export function deriveCounterAccount(mint: PublicKey): PublicKey {
-    const [counterAccount] = PublicKey.findProgramAddressSync(
-        [Buffer.from('counter'), mint.toBuffer()],
-        TRANSFER_HOOK_COUNTER_PROGRAM_ID
-    )
+export async function deriveCounterAccount(mint: Address): Promise<Address> {
+    const [counterAccount] = await getProgramDerivedAddress({
+        programAddress: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+        seeds: ['counter', getAddressEncoder().encode(mint)],
+    })
 
     return counterAccount
 }
 
-export function createTransferHookCounterProgram(
-    connection: Connection,
-    commitment: Commitment = 'confirmed'
-): Program<TransferHookCounter> {
-    const provider = new AnchorProvider(connection, null as unknown as Wallet, {
-        commitment,
-    })
+export async function initializeExtraAccountMetaListInstruction(params: {
+    payer: TransactionSigner
+    mint: Address
+}): Promise<
+    Instruction<Address, readonly (AccountMeta | AccountSignerMeta)[]>
+> {
+    const { payer, mint } = params
 
-    return new Program<TransferHookCounter>(
-        TransferHookCounterIDL as TransferHookCounter,
-        provider
-    )
+    return {
+        programAddress: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+        accounts: [
+            {
+                address: payer.address,
+                role: AccountRole.WRITABLE_SIGNER,
+                signer: payer,
+            },
+            {
+                address: await deriveExtraAccountMetaList(mint),
+                role: AccountRole.WRITABLE,
+            },
+            { address: mint, role: AccountRole.READONLY },
+            {
+                address: await deriveCounterAccount(mint),
+                role: AccountRole.WRITABLE,
+            },
+            {
+                address: TOKEN_2022_PROGRAM_ADDRESS,
+                role: AccountRole.READONLY,
+            },
+            {
+                address: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+                role: AccountRole.READONLY,
+            },
+            { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+        ],
+        data: INITIALIZE_EXTRA_ACCOUNT_META_LIST_DISCRIMINATOR,
+    }
 }
 
-export async function initializeExtraAccountMetaListTx(params: {
-    connection: Connection
-    payer: PublicKey
-    mint: PublicKey
-}) {
-    const { connection, payer, mint } = params
-    const extraAccountMetaList = deriveExtraAccountMetaList(mint)
-    const counterAccount = deriveCounterAccount(mint)
-
-    return createTransferHookCounterProgram(connection)
-        .methods.initializeExtraAccountMetaList()
-        .accountsPartial({
-            payer,
-            extraAccountMetaList,
-            mint,
-            counterAccount,
-            tokenProgram: TOKEN_2022_PROGRAM_ID,
-            associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
-            systemProgram: SystemProgram.programId,
-        })
-        .transaction()
-}
-
-export function getTransferHookRemainingAccounts(
-    mint: PublicKey,
+export async function getTransferHookRemainingAccounts(
+    mint: Address,
     accountTypes = [AccountsType.TransferHookBase]
-): TransferHookRemainingAccounts {
-    const transferHookAccounts = accountTypes.flatMap(() =>
-        getTransferHookCounterAccountMetas(mint)
-    )
+): Promise<TransferHookRemainingAccounts> {
+    const accountMetas = await getTransferHookCounterAccountMetas(mint)
     const transferHookAccountsInfo: TransferHookAccountsInfo = {
         slices: accountTypes.map((accountsType) => ({
             accountsType,
-            length: getTransferHookCounterAccountMetas(mint).length,
+            length: accountMetas.length,
         })),
     }
 
     return {
         transferHookAccountsInfo,
-        transferHookAccounts,
+        transferHookAccounts: accountTypes.flatMap(() => accountMetas),
     }
 }
 
 export async function getCounterValue(
-    connection: Connection,
-    mint: PublicKey
+    svm: LiteSVM,
+    mint: Address
 ): Promise<number> {
-    const counterAccount = deriveCounterAccount(mint)
-    const account =
-        await createTransferHookCounterProgram(
-            connection
-        ).account.counterAccount.fetch(counterAccount)
+    const account = svm.getAccount(await deriveCounterAccount(mint))
+    if (!account.exists) {
+        throw new Error('counter account not found')
+    }
 
-    return account.counter
+    return getU32Decoder().decode(
+        account.data,
+        COUNTER_ACCOUNT_DISCRIMINATOR_LENGTH
+    )
 }
 
-function getTransferHookCounterAccountMetas(mint: PublicKey): AccountMeta[] {
+async function getTransferHookCounterAccountMetas(
+    mint: Address
+): Promise<AccountMeta[]> {
     return [
         {
-            pubkey: deriveExtraAccountMetaList(mint),
-            isSigner: false,
-            isWritable: false,
+            address: await deriveExtraAccountMetaList(mint),
+            role: AccountRole.READONLY,
         },
         {
-            pubkey: deriveCounterAccount(mint),
-            isSigner: false,
-            isWritable: true,
+            address: await deriveCounterAccount(mint),
+            role: AccountRole.WRITABLE,
         },
         {
-            pubkey: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
-            isSigner: false,
-            isWritable: false,
+            address: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+            role: AccountRole.READONLY,
         },
     ]
 }

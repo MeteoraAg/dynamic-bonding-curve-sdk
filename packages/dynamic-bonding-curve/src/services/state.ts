@@ -1,9 +1,14 @@
 import {
-    Commitment,
-    Connection,
-    GetProgramAccountsFilter,
-    PublicKey,
-} from '@solana/web3.js'
+    containsBytes,
+    fetchEncodedAccount,
+    getBase58Decoder,
+    getBase64Encoder,
+    type Address,
+    type Base58EncodedBytes,
+    type Decoder,
+    type GetProgramAccountsMemcmpFilter,
+    type ReadonlyUint8Array,
+} from '@solana/kit'
 import {
     createProgramAccountFilter,
     deriveDammV1MigrationMetadataAddress,
@@ -12,20 +17,33 @@ import {
     deriveTokenBadgeAddress,
     getBaseTokenForSwap,
     getSurplusBreakdown,
+    type DbcRpc,
 } from '../helpers'
-import type { DynamicBondingCurve as DynamicBondingCurveIDL } from '../idl/dynamic-bonding-curve/idl'
+import {
+    CONFIG_WITH_TRANSFER_HOOK_DISCRIMINATOR,
+    getConfigWithTransferHookDecoder,
+    getMeteoraDammMigrationMetadataDecoder,
+    getPartnerMetadataDecoder,
+    getPoolConfigDecoder,
+    getTokenBadgeDecoder,
+    getTransferHookPoolDecoder,
+    getVirtualPoolDecoder,
+    getVirtualPoolMetadataDecoder,
+    POOL_CONFIG_DISCRIMINATOR,
+    TRANSFER_HOOK_POOL_DISCRIMINATOR,
+    VIRTUAL_POOL_DISCRIMINATOR,
+} from '../generated/dynamic-bonding-curve'
+import { DYNAMIC_BONDING_CURVE_PROGRAM_ID } from '../constants'
 import type {
     ConfigWithTransferHook,
     MeteoraDammMigrationMetadata,
     PartnerMetadata,
     PoolConfig,
+    ProgramAccount,
     TokenBadge,
-    TransferHookPool,
     VirtualPool,
     VirtualPoolMetadata,
 } from '../types'
-import type { Program, ProgramAccount } from '@coral-xyz/anchor'
-import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import type { DbcProvider } from '../client'
 
@@ -41,16 +59,14 @@ const VIRTUAL_POOL_CONFIG_OFFSET = DISCRIMINATOR_SIZE + VOLATILITY_TRACKER_SIZE
 const VIRTUAL_POOL_CREATOR_OFFSET = VIRTUAL_POOL_CONFIG_OFFSET + PUBKEY_SIZE
 const VIRTUAL_POOL_BASE_MINT_OFFSET = VIRTUAL_POOL_CREATOR_OFFSET + PUBKEY_SIZE
 
-type AccountName = DynamicBondingCurveIDL['accounts'][number]['name']
-
 export type PoolFeeSummary = {
-    poolAddress: PublicKey
-    partnerBaseFee: BN
-    partnerQuoteFee: BN
-    creatorBaseFee: BN
-    creatorQuoteFee: BN
-    totalTradingBaseFee: BN
-    totalTradingQuoteFee: BN
+    poolAddress: Address
+    partnerBaseFee: bigint
+    partnerQuoteFee: bigint
+    creatorBaseFee: bigint
+    creatorQuoteFee: bigint
+    totalTradingBaseFee: bigint
+    totalTradingQuoteFee: bigint
 }
 
 function toPoolFeeSummary(pool: ProgramAccount<VirtualPool>): PoolFeeSummary {
@@ -72,44 +88,83 @@ function clampProgress(progress: number): number {
 
 /** Read-only access to DBC accounts. Pools and configs come in a standard and a transfer-hook variant. */
 export class StateService {
-    program: Program<DynamicBondingCurveIDL>
-    private connection: Connection
-    private commitment: Commitment
+    private rpc: DbcRpc
 
     constructor(provider: DbcProvider) {
-        this.program = provider.program
-        this.connection = provider.connection
-        this.commitment = provider.commitment
+        this.rpc = provider.rpc
     }
 
-    private hasDiscriminator(data: Buffer, accountName: AccountName): boolean {
-        const discriminator = this.program.idl.accounts.find(
-            (account) => account.name === accountName
-        )?.discriminator
-        return (
-            discriminator !== undefined &&
-            Buffer.from(discriminator).equals(
-                data.subarray(0, discriminator.length)
-            )
-        )
+    private async fetchProgramAccounts<T>(
+        discriminator: ReadonlyUint8Array,
+        decoder: Decoder<T>,
+        filters: GetProgramAccountsMemcmpFilter[] = []
+    ): Promise<ProgramAccount<T>[]> {
+        const accounts = await this.rpc
+            .getProgramAccounts(DYNAMIC_BONDING_CURVE_PROGRAM_ID, {
+                encoding: 'base64',
+                filters: [
+                    {
+                        memcmp: {
+                            offset: 0n,
+                            bytes: getBase58Decoder().decode(
+                                discriminator
+                            ) as Base58EncodedBytes,
+                            encoding: 'base58',
+                        },
+                    },
+                    ...filters,
+                ],
+            })
+            .send()
+        return accounts.map(({ pubkey, account }) => ({
+            publicKey: pubkey,
+            account: decoder.decode(getBase64Encoder().encode(account.data[0])),
+        }))
+    }
+
+    // An address that holds lamports and no data has no account yet.
+    private async fetchAccount<T>(
+        address: Address,
+        decoder: Decoder<T>
+    ): Promise<T | null> {
+        const account = await fetchEncodedAccount(this.rpc, address)
+        return account.exists && account.data.length > 0
+            ? decoder.decode(account.data)
+            : null
     }
 
     private async fetchVirtualPools(
-        filters?: GetProgramAccountsFilter[]
+        filters?: GetProgramAccountsMemcmpFilter[]
     ): Promise<ProgramAccount<VirtualPool>[]> {
         const [pools, transferHookPools] = await Promise.all([
-            this.program.account.virtualPool.all(filters),
-            this.program.account.transferHookPool.all(filters),
+            this.fetchProgramAccounts(
+                VIRTUAL_POOL_DISCRIMINATOR,
+                getVirtualPoolDecoder(),
+                filters
+            ),
+            this.fetchProgramAccounts(
+                TRANSFER_HOOK_POOL_DISCRIMINATOR,
+                getTransferHookPoolDecoder(),
+                filters
+            ),
         ])
         return [...pools, ...transferHookPools]
     }
 
     private async fetchPoolConfigs(
-        filters?: GetProgramAccountsFilter[]
+        filters?: GetProgramAccountsMemcmpFilter[]
     ): Promise<ProgramAccount<PoolConfig>[]> {
         const [configs, transferHookConfigs] = await Promise.all([
-            this.program.account.poolConfig.all(filters),
-            this.program.account.configWithTransferHook.all(filters),
+            this.fetchProgramAccounts(
+                POOL_CONFIG_DISCRIMINATOR,
+                getPoolConfigDecoder(),
+                filters
+            ),
+            this.fetchProgramAccounts(
+                CONFIG_WITH_TRANSFER_HOOK_DISCRIMINATOR,
+                getConfigWithTransferHookDecoder(),
+                filters
+            ),
         ])
         return [
             ...configs,
@@ -121,53 +176,46 @@ export class StateService {
     }
 
     /** Fetch a config and say which account variant holds it. */
-    async getPoolConfigWithKind(configAddress: PublicKey | string): Promise<{
+    async getPoolConfigWithKind(configAddress: Address): Promise<{
         poolConfig: PoolConfig
         transferHookConfig: ConfigWithTransferHook | null
     } | null> {
-        const accountInfo = await this.connection.getAccountInfo(
-            new PublicKey(configAddress),
-            this.commitment
-        )
-        if (!accountInfo) {
+        const account = await fetchEncodedAccount(this.rpc, configAddress)
+        if (!account.exists) {
             return null
         }
-        if (this.hasDiscriminator(accountInfo.data, 'poolConfig')) {
+        if (containsBytes(account.data, POOL_CONFIG_DISCRIMINATOR, 0)) {
             return {
-                poolConfig: this.program.coder.accounts.decode<PoolConfig>(
-                    'poolConfig',
-                    accountInfo.data
-                ),
+                poolConfig: getPoolConfigDecoder().decode(account.data),
                 transferHookConfig: null,
             }
         }
-        if (this.hasDiscriminator(accountInfo.data, 'configWithTransferHook')) {
+        if (
+            containsBytes(
+                account.data,
+                CONFIG_WITH_TRANSFER_HOOK_DISCRIMINATOR,
+                0
+            )
+        ) {
             const transferHookConfig =
-                this.program.coder.accounts.decode<ConfigWithTransferHook>(
-                    'configWithTransferHook',
-                    accountInfo.data
-                )
+                getConfigWithTransferHookDecoder().decode(account.data)
             return { poolConfig: transferHookConfig.config, transferHookConfig }
         }
         return null
     }
 
-    async getPoolConfig(
-        configAddress: PublicKey | string
-    ): Promise<PoolConfig | null> {
+    async getPoolConfig(configAddress: Address): Promise<PoolConfig | null> {
         const found = await this.getPoolConfigWithKind(configAddress)
         return found?.poolConfig ?? null
     }
 
-    async isTransferHookConfig(
-        configAddress: PublicKey | string
-    ): Promise<boolean> {
+    async isTransferHookConfig(configAddress: Address): Promise<boolean> {
         const found = await this.getPoolConfigWithKind(configAddress)
         return Boolean(found?.transferHookConfig)
     }
 
     async getConfigWithTransferHook(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<ConfigWithTransferHook | null> {
         const found = await this.getPoolConfigWithKind(configAddress)
         return found?.transferHookConfig ?? null
@@ -179,7 +227,7 @@ export class StateService {
 
     /** Fetch all pool configs whose fee claimer is `owner`. */
     async getPoolConfigsByOwner(
-        owner: PublicKey | string
+        owner: Address
     ): Promise<ProgramAccount<PoolConfig>[]> {
         return this.fetchPoolConfigs(
             createProgramAccountFilter(owner, POOL_CONFIG_FEE_CLAIMER_OFFSET)
@@ -187,65 +235,49 @@ export class StateService {
     }
 
     /** Fetch a pool and say whether it is the transfer-hook variant. */
-    async getPoolWithKind(poolAddress: PublicKey | string): Promise<{
+    async getPoolWithKind(poolAddress: Address): Promise<{
         virtualPool: VirtualPool
         isTransferHookPool: boolean
     } | null> {
-        const accountInfo = await this.connection.getAccountInfo(
-            new PublicKey(poolAddress),
-            this.commitment
-        )
-        if (!accountInfo) {
+        const account = await fetchEncodedAccount(this.rpc, poolAddress)
+        if (!account.exists) {
             return null
         }
-        if (this.hasDiscriminator(accountInfo.data, 'virtualPool')) {
+        if (containsBytes(account.data, VIRTUAL_POOL_DISCRIMINATOR, 0)) {
             return {
-                virtualPool: this.program.coder.accounts.decode<VirtualPool>(
-                    'virtualPool',
-                    accountInfo.data
-                ),
+                virtualPool: getVirtualPoolDecoder().decode(account.data),
                 isTransferHookPool: false,
             }
         }
-        if (this.hasDiscriminator(accountInfo.data, 'transferHookPool')) {
+        if (containsBytes(account.data, TRANSFER_HOOK_POOL_DISCRIMINATOR, 0)) {
             return {
-                virtualPool:
-                    this.program.coder.accounts.decode<TransferHookPool>(
-                        'transferHookPool',
-                        accountInfo.data
-                    ),
+                virtualPool: getTransferHookPoolDecoder().decode(account.data),
                 isTransferHookPool: true,
             }
         }
         return null
     }
 
-    async getPool(
-        poolAddress: PublicKey | string
-    ): Promise<VirtualPool | null> {
+    async getPool(poolAddress: Address): Promise<VirtualPool | null> {
         const found = await this.getPoolWithKind(poolAddress)
         return found?.virtualPool ?? null
     }
 
-    async isTransferHookPool(
-        poolAddress: PublicKey | string
-    ): Promise<boolean> {
+    async isTransferHookPool(poolAddress: Address): Promise<boolean> {
         const found = await this.getPoolWithKind(poolAddress)
         return found?.isTransferHookPool ?? false
     }
 
     private async getPoolAndConfig(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<{ pool: VirtualPool; config: PoolConfig }> {
         const pool = await this.getPool(poolAddress)
         if (!pool) {
-            throw new Error(`Pool not found: ${poolAddress.toString()}`)
+            throw new Error(`Pool not found: ${poolAddress}`)
         }
         const config = await this.getPoolConfig(pool.poolState.config)
         if (!config) {
-            throw new Error(
-                `Pool config not found: ${pool.poolState.config.toBase58()}`
-            )
+            throw new Error(`Pool config not found: ${pool.poolState.config}`)
         }
         return { pool, config }
     }
@@ -255,7 +287,7 @@ export class StateService {
     }
 
     async getPoolsByConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<ProgramAccount<VirtualPool>[]> {
         return this.fetchVirtualPools(
             createProgramAccountFilter(
@@ -266,7 +298,7 @@ export class StateService {
     }
 
     async getPoolsByCreator(
-        creatorAddress: PublicKey | string
+        creatorAddress: Address
     ): Promise<ProgramAccount<VirtualPool>[]> {
         return this.fetchVirtualPools(
             createProgramAccountFilter(
@@ -278,7 +310,7 @@ export class StateService {
 
     /** Fetch the first virtual pool that uses a base mint. */
     async getPoolByBaseMint(
-        baseMint: PublicKey | string
+        baseMint: Address
     ): Promise<ProgramAccount<VirtualPool> | null> {
         const pools = await this.fetchVirtualPools(
             createProgramAccountFilter(baseMint, VIRTUAL_POOL_BASE_MINT_OFFSET)
@@ -287,15 +319,15 @@ export class StateService {
     }
 
     async getPoolMigrationQuoteThreshold(
-        poolAddress: PublicKey | string
-    ): Promise<BN> {
+        poolAddress: Address
+    ): Promise<bigint> {
         const { config } = await this.getPoolAndConfig(poolAddress)
         return config.migrationQuoteThreshold
     }
 
     /** Quote reserve over the migration threshold, from 0 to 1. */
     async getPoolQuoteTokenCurveProgress(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<number> {
         const { pool, config } = await this.getPoolAndConfig(poolAddress)
         return clampProgress(
@@ -306,9 +338,7 @@ export class StateService {
     }
 
     /** Base sold over the base the curve sells before migration, from 0 to 1. */
-    async getPoolBaseTokenCurveProgress(
-        poolAddress: PublicKey | string
-    ): Promise<number> {
+    async getPoolBaseTokenCurveProgress(poolAddress: Address): Promise<number> {
         const { pool, config } = await this.getPoolAndConfig(poolAddress)
         const baseSold = getBaseTokenForSwap(
             config.sqrtStartPrice,
@@ -329,21 +359,21 @@ export class StateService {
 
     /** The metadata created with createPoolMetadata, or null when there is none. */
     async getPoolMetadata(
-        poolAddress: PublicKey | string
+        poolAddress: Address
     ): Promise<VirtualPoolMetadata | null> {
-        return this.program.account.virtualPoolMetadata.fetchNullable(
-            deriveDbcPoolMetadata(new PublicKey(poolAddress)),
-            this.commitment
+        return this.fetchAccount(
+            await deriveDbcPoolMetadata(poolAddress),
+            getVirtualPoolMetadataDecoder()
         )
     }
 
     /** The metadata created with createPartnerMetadata for a fee claimer, or null when there is none. */
     async getPartnerMetadata(
-        partnerAddress: PublicKey | string
+        partnerAddress: Address
     ): Promise<PartnerMetadata | null> {
-        return this.program.account.partnerMetadata.fetchNullable(
-            derivePartnerMetadata(new PublicKey(partnerAddress)),
-            this.commitment
+        return this.fetchAccount(
+            await derivePartnerMetadata(partnerAddress),
+            getPartnerMetadataDecoder()
         )
     }
 
@@ -351,11 +381,11 @@ export class StateService {
      * The surplus split the program pays on partnerWithdrawSurplus and
      * creatorWithdrawSurplus, and whether each side has already withdrawn.
      */
-    async getPoolSurplus(poolAddress: PublicKey | string): Promise<{
-        total: BN
-        partner: BN
-        creator: BN
-        protocol: BN
+    async getPoolSurplus(poolAddress: Address): Promise<{
+        total: bigint
+        partner: bigint
+        creator: bigint
+        protocol: bigint
         partnerWithdrawn: boolean
         creatorWithdrawn: boolean
     }> {
@@ -372,21 +402,21 @@ export class StateService {
     }
 
     /** Unclaimed partner and creator fees, and lifetime trading fees, of a pool. */
-    async getPoolFeeMetrics(poolAddress: PublicKey | string): Promise<{
+    async getPoolFeeMetrics(poolAddress: Address): Promise<{
         current: {
-            partnerBaseFee: BN
-            partnerQuoteFee: BN
-            creatorBaseFee: BN
-            creatorQuoteFee: BN
+            partnerBaseFee: bigint
+            partnerQuoteFee: bigint
+            creatorBaseFee: bigint
+            creatorQuoteFee: bigint
         }
         total: {
-            totalTradingBaseFee: BN
-            totalTradingQuoteFee: BN
+            totalTradingBaseFee: bigint
+            totalTradingQuoteFee: bigint
         }
     }> {
         const pool = await this.getPool(poolAddress)
         if (!pool) {
-            throw new Error(`Pool not found: ${poolAddress.toString()}`)
+            throw new Error(`Pool not found: ${poolAddress}`)
         }
         const { poolState } = pool
         return {
@@ -408,43 +438,43 @@ export class StateService {
      * partner. The program floors the creator share per swap, so the split of
      * the lifetime total is an estimate.
      */
-    async getPoolFeeBreakdown(poolAddress: PublicKey | string): Promise<{
+    async getPoolFeeBreakdown(poolAddress: Address): Promise<{
         creator: {
-            unclaimedBaseFee: BN
-            unclaimedQuoteFee: BN
-            claimedBaseFee: BN
-            claimedQuoteFee: BN
-            totalBaseFee: BN
-            totalQuoteFee: BN
+            unclaimedBaseFee: bigint
+            unclaimedQuoteFee: bigint
+            claimedBaseFee: bigint
+            claimedQuoteFee: bigint
+            totalBaseFee: bigint
+            totalQuoteFee: bigint
         }
         partner: {
-            unclaimedBaseFee: BN
-            unclaimedQuoteFee: BN
-            claimedBaseFee: BN
-            claimedQuoteFee: BN
-            totalBaseFee: BN
-            totalQuoteFee: BN
+            unclaimedBaseFee: bigint
+            unclaimedQuoteFee: bigint
+            claimedBaseFee: bigint
+            claimedQuoteFee: bigint
+            totalBaseFee: bigint
+            totalQuoteFee: bigint
         }
     }> {
         const { pool, config } = await this.getPoolAndConfig(poolAddress)
         const { poolState } = pool
-        const creatorShare = new BN(config.creatorTradingFeePercentage)
+        const creatorShare = BigInt(config.creatorTradingFeePercentage)
 
         const split = (
-            total: BN,
-            creatorUnclaimed: BN,
-            partnerUnclaimed: BN
+            total: bigint,
+            creatorUnclaimed: bigint,
+            partnerUnclaimed: bigint
         ) => {
-            const creatorTotal = total.mul(creatorShare).divn(100)
-            const partnerTotal = total.sub(creatorTotal)
-            const creatorClaimed = BN.max(
-                creatorTotal.sub(creatorUnclaimed),
-                new BN(0)
-            )
-            const partnerClaimed = BN.max(
-                partnerTotal.sub(partnerUnclaimed),
-                new BN(0)
-            )
+            const creatorTotal = (total * creatorShare) / 100n
+            const partnerTotal = total - creatorTotal
+            const creatorClaimed =
+                creatorTotal > creatorUnclaimed
+                    ? creatorTotal - creatorUnclaimed
+                    : 0n
+            const partnerClaimed =
+                partnerTotal > partnerUnclaimed
+                    ? partnerTotal - partnerUnclaimed
+                    : 0n
             return { creatorClaimed, partnerClaimed }
         }
         const base = split(
@@ -464,53 +494,47 @@ export class StateService {
                 unclaimedQuoteFee: poolState.creatorQuoteFee,
                 claimedBaseFee: base.creatorClaimed,
                 claimedQuoteFee: quote.creatorClaimed,
-                totalBaseFee: poolState.creatorBaseFee.add(base.creatorClaimed),
-                totalQuoteFee: poolState.creatorQuoteFee.add(
-                    quote.creatorClaimed
-                ),
+                totalBaseFee: poolState.creatorBaseFee + base.creatorClaimed,
+                totalQuoteFee: poolState.creatorQuoteFee + quote.creatorClaimed,
             },
             partner: {
                 unclaimedBaseFee: poolState.partnerBaseFee,
                 unclaimedQuoteFee: poolState.partnerQuoteFee,
                 claimedBaseFee: base.partnerClaimed,
                 claimedQuoteFee: quote.partnerClaimed,
-                totalBaseFee: poolState.partnerBaseFee.add(base.partnerClaimed),
-                totalQuoteFee: poolState.partnerQuoteFee.add(
-                    quote.partnerClaimed
-                ),
+                totalBaseFee: poolState.partnerBaseFee + base.partnerClaimed,
+                totalQuoteFee: poolState.partnerQuoteFee + quote.partnerClaimed,
             },
         }
     }
 
     async getPoolsFeesByConfig(
-        configAddress: PublicKey | string
+        configAddress: Address
     ): Promise<PoolFeeSummary[]> {
         const pools = await this.getPoolsByConfig(configAddress)
         return pools.map(toPoolFeeSummary)
     }
 
     async getPoolsFeesByCreator(
-        creatorAddress: PublicKey | string
+        creatorAddress: Address
     ): Promise<PoolFeeSummary[]> {
         const pools = await this.getPoolsByCreator(creatorAddress)
         return pools.map(toPoolFeeSummary)
     }
 
     async getDammV1MigrationMetadata(
-        poolAddress: PublicKey
+        poolAddress: Address
     ): Promise<MeteoraDammMigrationMetadata | null> {
-        return this.program.account.meteoraDammMigrationMetadata.fetchNullable(
-            deriveDammV1MigrationMetadataAddress(poolAddress),
-            this.commitment
+        return this.fetchAccount(
+            await deriveDammV1MigrationMetadataAddress(poolAddress),
+            getMeteoraDammMigrationMetadataDecoder()
         )
     }
 
-    async getTokenBadge(
-        tokenMint: PublicKey | string
-    ): Promise<TokenBadge | null> {
-        return this.program.account.tokenBadge.fetchNullable(
-            deriveTokenBadgeAddress(new PublicKey(tokenMint)),
-            this.commitment
+    async getTokenBadge(tokenMint: Address): Promise<TokenBadge | null> {
+        return this.fetchAccount(
+            await deriveTokenBadgeAddress(tokenMint),
+            getTokenBadgeDecoder()
         )
     }
 }

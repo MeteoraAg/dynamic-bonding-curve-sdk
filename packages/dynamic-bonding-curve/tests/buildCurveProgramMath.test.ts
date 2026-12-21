@@ -1,5 +1,4 @@
 import { expect, test, describe } from 'vitest'
-import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import {
     buildCurve,
@@ -22,7 +21,7 @@ import {
 import { curveBaseParams } from './utils/curve'
 
 /** Pre-migration supply minus what the swap buffer, the migration base and vesting need, recomputed from the built config. */
-function supplyAboveMinimum(config: ConfigParameters): BN {
+function supplyAboveMinimum(config: ConfigParameters): bigint {
     const sqrtMigrationPrice = getMigrationThresholdPrice(
         config.migrationQuoteThreshold,
         config.sqrtStartPrice,
@@ -47,10 +46,11 @@ function supplyAboveMinimum(config: ConfigParameters): BN {
         config.migrationOption,
         config.migratedPoolFee.collectFeeMode
     )
-    const minimumSupply = swapBaseAmountBuffer
-        .add(migrationBaseAmount)
-        .add(getTotalVestingAmount(config.lockedVesting))
-    return config.tokenSupply!.preMigrationTokenSupply.sub(minimumSupply)
+    const minimumSupply =
+        swapBaseAmountBuffer +
+        migrationBaseAmount +
+        getTotalVestingAmount(config.lockedVesting)
+    return config.tokenSupply!.preMigrationTokenSupply - minimumSupply
 }
 
 describe('every curve builder reserves the supply the migration needs plus the leftover', () => {
@@ -124,10 +124,11 @@ describe('every curve builder reserves the supply the migration needs plus the l
             test(`${name} leaves only the leftover above the required supply (collect fee mode ${collectFeeMode})`, () => {
                 const config = build()
                 const gap = supplyAboveMinimum(config)
-                const leftover = new BN(1_000).mul(new BN(10 ** 6))
+                const leftover = 1_000n * BigInt(10 ** 6)
+                const excess = gap - leftover
 
-                expect(gap.gte(new BN(0))).toBe(true)
-                expect(gap.sub(leftover).abs().lte(new BN(10_000))).toBe(true)
+                expect(gap >= 0n).toBe(true)
+                expect((excess < 0n ? -excess : excess) <= 10_000n).toBe(true)
             })
         }
     }

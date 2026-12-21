@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { describe, expect, test } from 'vitest'
 import {
     getBaseTokenForSwap,
@@ -21,8 +20,8 @@ import { validateCurve } from '../src/helpers/validation'
 
 // Regressions from PR #120 (snuff12): the breakdown consumes only the
 // remaining threshold and stops at exact cumulative completion.
-const Q64 = new BN('18446744073709551616')
-const LIQUIDITY = new BN('11068046444225730969600000000000')
+const Q64 = 18446744073709551616n
+const LIQUIDITY = 11068046444225730969600000000000n
 
 type Fixture = {
     name: string
@@ -141,14 +140,15 @@ function makeCurve(
     fixture: Pick<Fixture, 'endpoints' | 'liquidityMultipliers'>
 ): LiquidityDistributionParameters[] {
     return fixture.endpoints.map((sqrtPrice, index) => ({
-        sqrtPrice: new BN(sqrtPrice),
-        liquidity: LIQUIDITY.muln(fixture.liquidityMultipliers?.[index] ?? 1),
+        sqrtPrice: BigInt(sqrtPrice),
+        liquidity:
+            LIQUIDITY * BigInt(fixture.liquidityMultipliers?.[index] ?? 1),
     }))
 }
 
 function snapshotInputs(
-    threshold: BN,
-    start: BN,
+    threshold: bigint,
+    start: bigint,
     curve: LiquidityDistributionParameters[]
 ) {
     return JSON.stringify({
@@ -163,8 +163,8 @@ function snapshotInputs(
 
 describe('getCurveBreakdown', () => {
     test.each(fixtures)('$name', (fixture) => {
-        const threshold = new BN(fixture.threshold)
-        const start = Q64.clone()
+        const threshold = BigInt(fixture.threshold)
+        const start = Q64
         const curve = makeCurve(fixture)
         const before = snapshotInputs(threshold, start, curve)
         expect(validateCurve(curve, start)).toBe(true)
@@ -182,9 +182,9 @@ describe('getCurveBreakdown', () => {
             fixture.terminalSegment === 0
                 ? start
                 : curve[fixture.terminalSegment - 1].sqrtPrice
-        expect(result.finalSqrtPrice.gte(terminalLower)).toBe(true)
+        expect(result.finalSqrtPrice >= terminalLower).toBe(true)
         expect(
-            result.finalSqrtPrice.lte(curve[fixture.terminalSegment].sqrtPrice)
+            result.finalSqrtPrice <= curve[fixture.terminalSegment].sqrtPrice
         ).toBe(true)
 
         if (fixture.roundedCapacity) {
@@ -210,7 +210,7 @@ describe('getCurveBreakdown', () => {
             curve[curve.length - 1].sqrtPrice
         )
         expect(buy.nextSqrtPrice.toString()).toBe(fixture.expectedSqrtPrice)
-        expect(buy.amountLeft.isZero()).toBe(true)
+        expect(buy.amountLeft).toBe(0n)
         expect(snapshotInputs(threshold, start, curve)).toBe(before)
     })
 
@@ -218,17 +218,17 @@ describe('getCurveBreakdown', () => {
         const curve = makeCurve({
             endpoints: ['36893488147419103232', '55340232221128654848'],
         })
-        const result = getCurveBreakdown(new BN(0), Q64.clone(), curve)
+        const result = getCurveBreakdown(0n, Q64, curve)
         expect(
             result.segmentAmounts.map((amount) => amount.toString())
         ).toEqual(['0', '0'])
-        expect(result.totalAmount.isZero()).toBe(true)
+        expect(result.totalAmount).toBe(0n)
         expect(result.finalSqrtPrice.toString()).toBe(Q64.toString())
     })
 
     test('rejects an empty curve', () => {
         expect(() =>
-            getCurveBreakdown(new BN('1000000000000'), Q64.clone(), [])
+            getCurveBreakdown(1_000_000_000_000n, Q64, [])
         ).toThrowError(/^Curve is empty$/)
     })
 
@@ -241,24 +241,24 @@ describe('getCurveBreakdown', () => {
             ],
         })
         expect(() =>
-            getCurveBreakdown(new BN('1900000000000'), Q64.clone(), curve)
+            getCurveBreakdown(1_900_000_000_000n, Q64, curve)
         ).toThrowError(
             /^Not enough liquidity: the curve holds 1800000000000 quote, the threshold is 1900000000000$/
         )
     })
 
     test('takes a partial slice of a segment wider than u64', () => {
-        const start = new BN(1).shln(40)
-        const liquidity = new BN(1).shln(100)
+        const start = 1n << 40n
+        const liquidity = 1n << 100n
         const curve = [{ sqrtPrice: MAX_SQRT_PRICE, liquidity }]
-        const threshold = new BN(10).pow(new BN(12))
+        const threshold = 10n ** 12n
         expect(
             getDeltaAmountQuoteUnsigned256(
                 start,
                 MAX_SQRT_PRICE,
                 liquidity,
                 Rounding.Up
-            ).gt(U64_MAX)
+            ) > U64_MAX
         ).toBe(true)
 
         const breakdown = getCurveBreakdown(threshold, start, curve)
@@ -273,12 +273,12 @@ describe('getCurveBreakdown', () => {
 
 describe('getSwapAmountWithBuffer', () => {
     test('casts only the amount it keeps when the curve tail exceeds u64', () => {
-        const start = new BN(1).shln(40)
-        const migration = new BN(1).shln(41)
-        const liquidity = new BN(1).shln(100)
+        const start = 1n << 40n
+        const migration = 1n << 41n
+        const liquidity = 1n << 100n
         const curve = [
             { sqrtPrice: migration, liquidity },
-            { sqrtPrice: MAX_SQRT_PRICE, liquidity: new BN(1).shln(110) },
+            { sqrtPrice: MAX_SQRT_PRICE, liquidity: 1n << 110n },
         ]
         const swapBase = getDeltaAmountBaseUnsigned256(
             start,
@@ -287,10 +287,10 @@ describe('getSwapAmountWithBuffer', () => {
             Rounding.Up
         )
         expect(
-            getBaseTokenForSwap(start, MAX_SQRT_PRICE, curve).gt(U64_MAX)
+            getBaseTokenForSwap(start, MAX_SQRT_PRICE, curve) > U64_MAX
         ).toBe(true)
         expect(getSwapAmountWithBuffer(swapBase, start, curve).toString()).toBe(
-            swapBase.muln(125).divn(100).toString()
+            ((swapBase * 125n) / 100n).toString()
         )
         expect(() => getSwapAmountWithBuffer(U64_MAX, start, curve)).toThrow(
             ProgramError.MathOverflow

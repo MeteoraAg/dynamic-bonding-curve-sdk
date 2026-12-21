@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest'
-import BN from 'bn.js'
 import { CollectFeeMode, TradeDirection } from '../src'
 import {
     calculateBaseToQuoteFromAmountIn,
@@ -20,7 +19,7 @@ describe('calculateBaseToQuoteFromAmountIn', () => {
 
         const currentSqrtPrice = curveConfig.sqrtStartPrice
 
-        const excessiveAmountIn = new BN('1000000000000000')
+        const excessiveAmountIn = 1_000_000_000_000_000n
 
         const result = calculateBaseToQuoteFromAmountIn(
             configState,
@@ -28,12 +27,12 @@ describe('calculateBaseToQuoteFromAmountIn', () => {
             excessiveAmountIn
         )
 
-        expect(result.nextSqrtPrice.eq(curveConfig.sqrtStartPrice)).toBe(true)
+        expect(result.nextSqrtPrice).toBe(curveConfig.sqrtStartPrice)
 
-        expect(result.amountLeft.gte(new BN(0))).toBe(true)
-        expect(result.amountLeft.eq(excessiveAmountIn)).toBe(true)
+        expect(result.amountLeft >= 0n).toBe(true)
+        expect(result.amountLeft).toBe(excessiveAmountIn)
 
-        expect(result.outputAmount.eq(new BN(0))).toBe(true)
+        expect(result.outputAmount).toBe(0n)
     })
 
     test('calculateBaseToQuoteFromAmountIn caps at sqrtStartPrice when selling pushes price below', () => {
@@ -44,15 +43,12 @@ describe('calculateBaseToQuoteFromAmountIn', () => {
 
         let currentSqrtPrice = curveConfig.sqrtStartPrice
         for (const point of curveConfig.curve) {
-            if (
-                !point.sqrtPrice.isZero() &&
-                point.sqrtPrice.gt(currentSqrtPrice)
-            ) {
+            if (point.sqrtPrice !== 0n && point.sqrtPrice > currentSqrtPrice) {
                 currentSqrtPrice = point.sqrtPrice
             }
         }
 
-        const excessiveAmountIn = new BN('10000000000000000000')
+        const excessiveAmountIn = 10_000_000_000_000_000_000n
 
         const result = calculateBaseToQuoteFromAmountIn(
             configState,
@@ -60,10 +56,10 @@ describe('calculateBaseToQuoteFromAmountIn', () => {
             excessiveAmountIn
         )
 
-        expect(result.nextSqrtPrice.eq(curveConfig.sqrtStartPrice)).toBe(true)
+        expect(result.nextSqrtPrice).toBe(curveConfig.sqrtStartPrice)
 
-        expect(result.amountLeft.gt(new BN(0))).toBe(true)
-        expect(result.outputAmount.gt(new BN(0))).toBe(true)
+        expect(result.amountLeft > 0n).toBe(true)
+        expect(result.outputAmount > 0n).toBe(true)
     })
 })
 
@@ -76,7 +72,7 @@ describe('swap fee math bounds', () => {
 
     test('getIncludedFeeAmount rejects an amount above u64', () => {
         expect(() =>
-            getIncludedFeeAmount(new BN(MAX_FEE_NUMERATOR), U64_MAX)
+            getIncludedFeeAmount(BigInt(MAX_FEE_NUMERATOR), U64_MAX)
         ).toThrow('Type cast error')
     })
 })

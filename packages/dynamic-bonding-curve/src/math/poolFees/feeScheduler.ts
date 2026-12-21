@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { MAX_BASIS_POINT, ONE_Q64, U16_MAX } from '../../constants'
 import { pow, SafeMath } from '../safeMath'
 import { BaseFeeMode } from '../../types'
@@ -6,15 +5,15 @@ import { ProgramError } from '../errors'
 
 /** The fee after every period has elapsed. */
 export function getFeeSchedulerMinBaseFeeNumerator(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    reductionFactor: BN,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode
-): BN {
+): bigint {
     return getBaseFeeNumeratorByPeriod(
         cliffFeeNumerator,
         numberOfPeriod,
-        new BN(numberOfPeriod),
+        BigInt(numberOfPeriod),
         reductionFactor,
         feeSchedulerMode
     )
@@ -22,13 +21,15 @@ export function getFeeSchedulerMinBaseFeeNumerator(
 
 /** The fee in a period, which stops decaying after numberOfPeriod. */
 export function getBaseFeeNumeratorByPeriod(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    period: BN,
-    reductionFactor: BN,
+    period: bigint,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode
-): BN {
-    const periodNumber = BN.min(period, new BN(numberOfPeriod)).toNumber()
+): bigint {
+    const periodNumber = Number(
+        period < BigInt(numberOfPeriod) ? period : BigInt(numberOfPeriod)
+    )
     if (periodNumber > U16_MAX) {
         throw new Error(ProgramError.MathOverflow)
     }
@@ -53,45 +54,45 @@ export function getBaseFeeNumeratorByPeriod(
 
 /** fee = cliff_fee_numerator - period * reduction_factor */
 export function getFeeNumeratorOnLinearFeeScheduler(
-    cliffFeeNumerator: BN,
-    reductionFactor: BN,
+    cliffFeeNumerator: bigint,
+    reductionFactor: bigint,
     period: number
-): BN {
+): bigint {
     return SafeMath.sub(
         cliffFeeNumerator,
-        SafeMath.mul(new BN(period), reductionFactor)
+        SafeMath.mul(BigInt(period), reductionFactor)
     )
 }
 
 /** fee = cliff_fee_numerator * (1 - reduction_factor / 10_000)^period in Q64 */
 export function getFeeNumeratorOnExponentialFeeScheduler(
-    cliffFeeNumerator: BN,
-    reductionFactor: BN,
+    cliffFeeNumerator: bigint,
+    reductionFactor: bigint,
     period: number
-): BN {
+): bigint {
     if (period === 0) {
         return cliffFeeNumerator
     }
     const bps = SafeMath.div(
         SafeMath.shl(reductionFactor, 64),
-        new BN(MAX_BASIS_POINT)
+        BigInt(MAX_BASIS_POINT)
     )
     const base = SafeMath.sub(ONE_Q64, bps)
-    const result = pow(base, new BN(period))
+    const result = pow(base, BigInt(period))
     return SafeMath.div(SafeMath.mul(cliffFeeNumerator, result), ONE_Q64)
 }
 
 /** The fee at currentPoint, with period = (currentPoint - activationPoint) / periodFrequency. */
 export function getBaseFeeNumerator(
-    cliffFeeNumerator: BN,
+    cliffFeeNumerator: bigint,
     numberOfPeriod: number,
-    periodFrequency: BN,
-    reductionFactor: BN,
+    periodFrequency: bigint,
+    reductionFactor: bigint,
     feeSchedulerMode: BaseFeeMode,
-    currentPoint: BN,
-    activationPoint: BN
-): BN {
-    if (periodFrequency.isZero()) {
+    currentPoint: bigint,
+    activationPoint: bigint
+): bigint {
+    if (periodFrequency === 0n) {
         return cliffFeeNumerator
     }
     const period = SafeMath.div(

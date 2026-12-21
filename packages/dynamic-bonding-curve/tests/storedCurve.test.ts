@@ -1,4 +1,3 @@
-import BN from 'bn.js'
 import { describe, expect, test } from 'vitest'
 import {
     buildCurve,
@@ -18,7 +17,7 @@ const config = buildCurve({
     percentageSupplyOnMigration: 20,
     migrationQuoteThreshold: 100,
 })
-const zero = { sqrtPrice: new BN(0), liquidity: new BN(0) }
+const zero = { sqrtPrice: 0n, liquidity: 0n }
 const stored = [
     ...config.curve,
     ...Array.from(
@@ -50,31 +49,31 @@ describe('stored curve padding', () => {
                 config.migrationQuoteThreshold,
                 config.sqrtStartPrice,
                 stored
-            ).eq(migrationSqrtPrice)
-        ).toBe(true)
+            )
+        ).toBe(migrationSqrtPrice)
         expect(
             getBaseTokenForSwap(
                 config.sqrtStartPrice,
                 migrationSqrtPrice,
                 stored
-            ).eq(swapBase)
-        ).toBe(true)
-        expect(
-            getSwapAmountWithBuffer(swapBase, config.sqrtStartPrice, stored).eq(
-                getSwapAmountWithBuffer(
-                    swapBase,
-                    config.sqrtStartPrice,
-                    config.curve
-                )
             )
-        ).toBe(true)
+        ).toBe(swapBase)
+        expect(
+            getSwapAmountWithBuffer(swapBase, config.sqrtStartPrice, stored)
+        ).toBe(
+            getSwapAmountWithBuffer(
+                swapBase,
+                config.sqrtStartPrice,
+                config.curve
+            )
+        )
 
         expect(
             getQuoteReserveFromNextSqrtPrice(migrationSqrtPrice, {
                 curve: stored,
                 sqrtStartPrice: config.sqrtStartPrice,
-            }).eq(config.migrationQuoteThreshold)
-        ).toBe(true)
+            })
+        ).toBe(config.migrationQuoteThreshold)
 
         const breakdown = getCurveBreakdown(
             config.migrationQuoteThreshold,
@@ -82,6 +81,6 @@ describe('stored curve padding', () => {
             stored
         )
         expect(breakdown.segmentAmounts).toHaveLength(config.curve.length)
-        expect(breakdown.finalSqrtPrice.eq(migrationSqrtPrice)).toBe(true)
+        expect(breakdown.finalSqrtPrice).toBe(migrationSqrtPrice)
     })
 })

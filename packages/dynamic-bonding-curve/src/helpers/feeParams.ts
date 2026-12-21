@@ -31,7 +31,6 @@ import {
     ONE_Q64,
     U16_MAX,
 } from '../constants'
-import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import {
     bpsToFeeNumerator,
@@ -52,12 +51,12 @@ function assertFeeBpsRange(name: string, bps: number): void {
 
 function getReductionFactor(
     isLinear: boolean,
-    maxBaseFeeNumerator: BN,
-    minBaseFeeNumerator: BN,
+    maxBaseFeeNumerator: bigint,
+    minBaseFeeNumerator: bigint,
     numberOfPeriod: number
-): BN {
+): bigint {
     return isLinear
-        ? maxBaseFeeNumerator.sub(minBaseFeeNumerator).divn(numberOfPeriod)
+        ? (maxBaseFeeNumerator - minBaseFeeNumerator) / BigInt(numberOfPeriod)
         : exponentialReductionFactor(
               maxBaseFeeNumerator,
               minBaseFeeNumerator,
@@ -95,26 +94,26 @@ function computeSqrtPriceStepBps(
  * program's Q64 decay is still at or above minBaseFeeNumerator.
  */
 function exponentialReductionFactor(
-    maxBaseFeeNumerator: BN,
-    minBaseFeeNumerator: BN,
+    maxBaseFeeNumerator: bigint,
+    minBaseFeeNumerator: bigint,
     numberOfPeriod: number
-): BN {
+): bigint {
     const ratio = new Decimal(minBaseFeeNumerator.toString()).div(
         new Decimal(maxBaseFeeNumerator.toString())
     )
     const decayBase = ratio.pow(new Decimal(1).div(numberOfPeriod))
-    let reductionFactor = new BN(
+    let reductionFactor = BigInt(
         new Decimal(MAX_BASIS_POINT)
             .mul(new Decimal(1).sub(decayBase))
             .floor()
             .toFixed()
     )
-    if (reductionFactor.isNeg()) {
-        reductionFactor = new BN(0)
-    } else if (reductionFactor.gtn(MAX_BASIS_POINT)) {
-        reductionFactor = new BN(MAX_BASIS_POINT)
+    if (reductionFactor < 0n) {
+        reductionFactor = 0n
+    } else if (reductionFactor > MAX_BASIS_POINT) {
+        reductionFactor = BigInt(MAX_BASIS_POINT)
     }
-    const feeAt = (factor: BN) =>
+    const feeAt = (factor: bigint) =>
         getFeeNumeratorOnExponentialFeeScheduler(
             maxBaseFeeNumerator,
             factor,
@@ -122,19 +121,19 @@ function exponentialReductionFactor(
         )
 
     while (
-        reductionFactor.gtn(0) &&
-        feeAt(reductionFactor).lt(minBaseFeeNumerator)
+        reductionFactor > 0n &&
+        feeAt(reductionFactor) < minBaseFeeNumerator
     ) {
-        reductionFactor = reductionFactor.subn(1)
+        reductionFactor -= 1n
     }
-    while (reductionFactor.ltn(MAX_BASIS_POINT)) {
-        const nextFee = feeAt(reductionFactor.addn(1))
-        if (nextFee.lt(minBaseFeeNumerator)) {
+    while (reductionFactor < MAX_BASIS_POINT) {
+        const nextFee = feeAt(reductionFactor + 1n)
+        if (nextFee < minBaseFeeNumerator) {
             break
         }
-        reductionFactor = reductionFactor.addn(1)
+        reductionFactor += 1n
     }
-    if (reductionFactor.isZero()) {
+    if (reductionFactor === 0n) {
         throw new Error(
             'endingBaseFeeBps is too close to startingBaseFeeBps for numberOfPeriod periods of exponential decay'
         )
@@ -177,8 +176,8 @@ export function getFeeSchedulerParams(
         return {
             cliffFeeNumerator: bpsToFeeNumerator(startingBaseFeeBps),
             firstFactor: 0,
-            secondFactor: new BN(0),
-            thirdFactor: new BN(0),
+            secondFactor: 0n,
+            thirdFactor: 0n,
             baseFeeMode: BaseFeeMode.FeeSchedulerLinear,
         }
     }
@@ -208,7 +207,7 @@ export function getFeeSchedulerParams(
     return {
         cliffFeeNumerator: maxBaseFeeNumerator,
         firstFactor: numberOfPeriod,
-        secondFactor: new BN(periodFrequency),
+        secondFactor: BigInt(periodFrequency),
         thirdFactor: reductionFactor,
         baseFeeMode,
     }
@@ -229,11 +228,13 @@ export function calculateFeeSchedulerEndingBaseFeeBps(
     const baseFeeNumerator =
         baseFeeMode === BaseFeeMode.FeeSchedulerLinear
             ? cliffFeeNumerator - numberOfPeriod * reductionFactor
-            : getFeeNumeratorOnExponentialFeeScheduler(
-                  new BN(Math.floor(cliffFeeNumerator)),
-                  new BN(Math.floor(reductionFactor)),
-                  Math.floor(numberOfPeriod)
-              ).toNumber()
+            : Number(
+                  getFeeNumeratorOnExponentialFeeScheduler(
+                      BigInt(Math.floor(cliffFeeNumerator)),
+                      BigInt(Math.floor(reductionFactor)),
+                      Math.floor(numberOfPeriod)
+                  )
+              )
 
     return numeratorToBps(baseFeeNumerator)
 }
@@ -243,7 +244,7 @@ function numeratorToBps(numerator: number): number {
     if (!Number.isFinite(numerator) || numerator <= 0) {
         return 0
     }
-    return feeNumeratorToBps(new BN(Math.floor(numerator)))
+    return feeNumeratorToBps(BigInt(Math.floor(numerator)))
 }
 
 /**
@@ -272,7 +273,7 @@ export function getRateLimiterParams(
     }
 
     const cliffFeeNumerator = bpsToFeeNumerator(baseFeeBps)
-    if (getMaxIndex(cliffFeeNumerator, new BN(feeIncrementBps)).isZero()) {
+    if (getMaxIndex(cliffFeeNumerator, BigInt(feeIncrementBps)) === 0n) {
         throw new Error('Fee increment is too large for the given base fee')
     }
 
@@ -287,7 +288,7 @@ export function getRateLimiterParams(
     return {
         cliffFeeNumerator,
         firstFactor: feeIncrementBps,
-        secondFactor: new BN(maxLimiterDuration),
+        secondFactor: BigInt(maxLimiterDuration),
         thirdFactor: convertToLamports(referenceAmount, tokenQuoteDecimal),
         baseFeeMode: BaseFeeMode.RateLimiter,
     }
@@ -309,28 +310,24 @@ export function getDynamicFeeParams(
     }
 
     const priceRatio = maxPriceChangeBps / MAX_BASIS_POINT + 1
-    const sqrtPriceRatioQ64 = new BN(
+    const sqrtPriceRatioQ64 = BigInt(
         Decimal.sqrt(priceRatio.toString())
             .mul(Decimal.pow(2, 64))
             .floor()
             .toFixed()
     )
-    const deltaBinId = sqrtPriceRatioQ64
-        .sub(ONE_Q64)
-        .div(BIN_STEP_BPS_U128_DEFAULT)
-        .muln(2)
-    const maxVolatilityAccumulator = deltaBinId.muln(MAX_BASIS_POINT)
-    const squareVfaBin = maxVolatilityAccumulator
-        .mul(new BN(BIN_STEP_BPS_DEFAULT))
-        .pow(new BN(2))
+    const deltaBinId =
+        ((sqrtPriceRatioQ64 - ONE_Q64) / BIN_STEP_BPS_U128_DEFAULT) * 2n
+    const maxVolatilityAccumulator = deltaBinId * BigInt(MAX_BASIS_POINT)
+    const squareVfaBin =
+        (maxVolatilityAccumulator * BigInt(BIN_STEP_BPS_DEFAULT)) ** 2n
 
-    const maxDynamicFeeNumerator = bpsToFeeNumerator(baseFeeBps)
-        .muln(MAX_DYNAMIC_FEE_PERCENT)
-        .divn(100)
-    const variableFeeControl = maxDynamicFeeNumerator
-        .mul(DYNAMIC_FEE_SCALING_FACTOR)
-        .sub(DYNAMIC_FEE_ROUNDING_OFFSET)
-        .div(squareVfaBin)
+    const maxDynamicFeeNumerator =
+        (bpsToFeeNumerator(baseFeeBps) * BigInt(MAX_DYNAMIC_FEE_PERCENT)) / 100n
+    const variableFeeControl =
+        (maxDynamicFeeNumerator * DYNAMIC_FEE_SCALING_FACTOR -
+            DYNAMIC_FEE_ROUNDING_OFFSET) /
+        squareVfaBin
 
     return {
         binStep: BIN_STEP_BPS_DEFAULT,
@@ -338,8 +335,8 @@ export function getDynamicFeeParams(
         filterPeriod: DYNAMIC_FEE_FILTER_PERIOD_DEFAULT,
         decayPeriod: DYNAMIC_FEE_DECAY_PERIOD_DEFAULT,
         reductionFactor: DYNAMIC_FEE_REDUCTION_FACTOR_DEFAULT,
-        maxVolatilityAccumulator: maxVolatilityAccumulator.toNumber(),
-        variableFeeControl: variableFeeControl.toNumber(),
+        maxVolatilityAccumulator: Number(maxVolatilityAccumulator),
+        variableFeeControl: Number(variableFeeControl),
     }
 }
 

@@ -1,19 +1,33 @@
 import {
-    ComputeBudgetProgram,
-    Keypair,
-    PublicKey,
-    SystemProgram,
-    SYSVAR_RENT_PUBKEY,
-    Transaction,
-    TransactionInstruction,
-} from '@solana/web3.js'
-import BN from 'bn.js'
-import { DynamicBondingCurveProgram } from './program'
-import type { Vault } from '../idl/dynamic-vault/idl'
-import type { Program } from '@coral-xyz/anchor'
+    AccountRole,
+    addSignersToInstruction,
+    fetchEncodedAccount,
+    generateKeyPairSigner,
+    upgradeRoleToSigner,
+    type Address,
+    type Instruction,
+    type TransactionSigner,
+} from '@solana/kit'
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
 import {
-    createDammV1Program,
-    createDynamicVaultProgram,
+    ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+    fetchToken,
+    getCreateAssociatedTokenIdempotentInstruction,
+    TOKEN_2022_PROGRAM_ADDRESS,
+    TOKEN_PROGRAM_ADDRESS,
+} from '@solana-program/token-2022'
+import { DynamicBondingCurveProgram } from './program'
+import { getVaultDecoder } from '../generated/dynamic-vault'
+import {
+    getCreateLockerInstruction,
+    getMigrateMeteoraDammClaimLpTokenInstruction,
+    getMigrateMeteoraDammInstruction,
+    getMigrateMeteoraDammLockLpTokenInstruction,
+    getMigrationDammV2Instruction,
+    getMigrationMeteoraDammCreateMetadataInstruction,
+    getWithdrawLeftoverInstruction,
+} from '../generated/dynamic-bonding-curve'
+import {
     deriveBaseKeyForLocker,
     deriveDammV1MigrationMetadataAddress,
     deriveDammV2MigrationMetadataAddress,
@@ -27,6 +41,8 @@ import {
     deriveVaultPdas,
     createInitializePermissionlessDynamicVaultIx,
     createLockEscrowIx,
+    fetchMint,
+    findAssociatedTokenAccount,
     getTokenProgram,
     getOrCreateATAs,
     deriveDammV2PoolAuthority,
@@ -36,6 +52,7 @@ import {
     deriveDammV1LockEscrowAddress,
     deriveDammV1ProtocolFeeAddress,
     deriveLockerEventAuthority,
+    withRemainingAccounts,
 } from '../helpers'
 import type {
     CreateDammV1MigrationMetadataParams,
@@ -48,15 +65,6 @@ import type {
     VirtualPool,
     WithdrawLeftoverParams,
 } from '../types'
-import {
-    ASSOCIATED_TOKEN_PROGRAM_ID,
-    createAssociatedTokenAccountIdempotentInstruction,
-    getAccount,
-    getAssociatedTokenAddressSync,
-    getMint,
-    TOKEN_2022_PROGRAM_ID,
-    TOKEN_PROGRAM_ID,
-} from '@solana/spl-token'
 import {
     DAMM_V1_MIGRATION_FEE_ADDRESS,
     DAMM_V1_PROGRAM_ID,
@@ -72,15 +80,12 @@ import {
     isZeroTransferFee,
 } from '../math/transferFee'
 
-const MIGRATE_DAMM_V1_COMPUTE_UNITS = 500_000
-const MIGRATE_DAMM_V2_COMPUTE_UNITS = 600_000
-
 /** The explicit DAMM config, or the one the pool config's migration fee option selects. */
 function resolveDammConfig(
-    dammConfig: PublicKey | undefined,
-    defaults: PublicKey[],
+    dammConfig: Address | undefined,
+    defaults: Address[],
     poolConfig: PoolConfig
-): PublicKey {
+): Address {
     const resolved = dammConfig ?? defaults[poolConfig.migrationFeeOption]
     if (!resolved) {
         throw new Error(
@@ -90,104 +95,117 @@ function resolveDammConfig(
     return resolved
 }
 
+/** Marks `address` as a signer of `instruction` and attaches `signer` when it is that address's. */
+function withSigner(
+    instruction: Instruction,
+    address: Address,
+    signer?: TransactionSigner
+): Instruction {
+    const marked = {
+        ...instruction,
+        accounts: instruction.accounts?.map((account) =>
+            account.address === address
+                ? { ...account, role: upgradeRoleToSigner(account.role) }
+                : account
+        ),
+    }
+    return signer ? addSignersToInstruction([signer], marked) : marked
+}
+
 export class MigrationService extends DynamicBondingCurveProgram {
     /** Build a transaction that creates the locker escrow for the pool's locked vesting tokens. */
-    async createLocker(params: CreateLockerParams): Promise<Transaction> {
+    async createLocker(
+        params: CreateLockerParams
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, payer } = params
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
         const { baseMint } = virtualPool.poolState
-        const base = deriveBaseKeyForLocker(pool)
-        const escrow = deriveLockerEscrowAddress(base)
+        const base = await deriveBaseKeyForLocker(pool)
+        const escrow = await deriveLockerEscrowAddress(base)
         const tokenProgram = getTokenProgram(poolConfigState.tokenType)
-        const escrowToken = getAssociatedTokenAddressSync(
-            baseMint,
-            escrow,
-            true,
-            tokenProgram
-        )
-
-        return this.program.methods
-            .createLocker()
-            .accountsPartial({
-                virtualPool: pool,
-                config: virtualPool.poolState.config,
-                poolAuthority: this.poolAuthority,
-                baseVault: virtualPool.poolState.baseVault,
-                baseMint,
-                base,
-                creator: virtualPool.poolState.creator,
-                escrow,
-                escrowToken,
-                payer,
-                tokenProgram,
-                lockerProgram: LOCKER_PROGRAM_ID,
-                lockerEventAuthority: deriveLockerEventAuthority(),
-                systemProgram: SystemProgram.programId,
-            })
-            .preInstructions([
-                createAssociatedTokenAccountIdempotentInstruction(
-                    payer,
-                    escrowToken,
-                    escrow,
-                    baseMint,
-                    tokenProgram
-                ),
+        const [{ poolAuthority }, escrowToken, lockerEventAuthority] =
+            await Promise.all([
+                this.programAccounts(),
+                findAssociatedTokenAccount(baseMint, escrow, tokenProgram),
+                deriveLockerEventAuthority(),
             ])
-            .transaction()
+
+        return {
+            instructions: [
+                getCreateAssociatedTokenIdempotentInstruction({
+                    payer,
+                    ata: escrowToken,
+                    owner: escrow,
+                    mint: baseMint,
+                    tokenProgram,
+                }),
+                getCreateLockerInstruction({
+                    virtualPool: pool,
+                    config: virtualPool.poolState.config,
+                    poolAuthority,
+                    baseVault: virtualPool.poolState.baseVault,
+                    baseMint,
+                    base,
+                    creator: virtualPool.poolState.creator,
+                    escrow,
+                    escrowToken,
+                    payer,
+                    tokenProgram,
+                    lockerProgram: LOCKER_PROGRAM_ID,
+                    lockerEventAuthority,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                }),
+            ],
+        }
     }
 
     /** Whether withdraw_leftover would charge a base transfer fee, in which case leftoverReceiver must sign. */
     private async leftoverWithdrawalChargesTransferFee(
         virtualPool: VirtualPool,
-        tokenBaseProgram: PublicKey
+        tokenBaseProgram: Address
     ): Promise<boolean> {
-        if (tokenBaseProgram.equals(TOKEN_PROGRAM_ID)) {
+        if (tokenBaseProgram === TOKEN_PROGRAM_ADDRESS) {
             return false
         }
 
         const { poolState } = virtualPool
         const [baseMint, { epoch }, vault] = await Promise.all([
-            getMint(
-                this.connection,
-                poolState.baseMint,
-                this.commitment,
-                tokenBaseProgram
-            ),
-            this.connection.getEpochInfo(this.commitment),
-            getAccount(
-                this.connection,
-                poolState.baseVault,
-                this.commitment,
-                tokenBaseProgram
-            ),
+            fetchMint(this.rpc, poolState.baseMint),
+            this.rpc.getEpochInfo().send(),
+            fetchToken(this.rpc, poolState.baseVault),
         ])
         const transferFee = getEpochTransferFee(baseMint, epoch)
         if (isZeroTransferFee(transferFee)) {
             return false
         }
 
-        const reserved = poolState.partnerBaseFee
-            .add(poolState.protocolBaseFee)
-            .add(poolState.creatorBaseFee)
-            .add(poolState.protocolMigrationBaseFeeAmount)
-        const vaultAmount = new BN(vault.amount.toString())
-        if (vaultAmount.lte(reserved)) {
+        const reserved =
+            poolState.partnerBaseFee +
+            poolState.protocolBaseFee +
+            poolState.creatorBaseFee +
+            poolState.protocolMigrationBaseFeeAmount
+        const vaultAmount = vault.data.amount
+        if (vaultAmount <= reserved) {
             return false
         }
-        return calculateTransferFeeExcludedAmount(
-            transferFee,
-            vaultAmount.sub(reserved)
-        ).transferFee.gtn(0)
+        return (
+            calculateTransferFeeExcludedAmount(
+                transferFee,
+                vaultAmount - reserved
+            ).transferFee > 0n
+        )
     }
 
     /**
      * Build a transaction that withdraws leftover base tokens after migration.
-     * leftoverReceiver signs when the transfer charges a fee.
+     * The leftover receiver signs when the transfer charges a fee: pass its
+     * signer as `leftoverReceiver`. Without it the account is still marked as
+     * a signer, for a signature added later.
      */
     async withdrawLeftover(
         params: WithdrawLeftoverParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, payer } = params
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
@@ -197,65 +215,63 @@ export class MigrationService extends DynamicBondingCurveProgram {
         const {
             addresses: [tokenBaseAccount],
             instructions: preInstructions,
-        } = await getOrCreateATAs(
-            this.connection,
-            payer,
-            [
-                {
-                    mint: virtualPool.poolState.baseMint,
-                    owner: leftoverReceiver,
-                    tokenProgram: tokenBaseProgram,
-                },
-            ],
-            this.commitment
-        )
+        } = await getOrCreateATAs(this.rpc, payer, [
+            {
+                mint: virtualPool.poolState.baseMint,
+                owner: leftoverReceiver,
+                tokenProgram: tokenBaseProgram,
+            },
+        ])
 
-        const instruction = await this.program.methods
-            .withdrawLeftover()
-            .accountsPartial({
-                poolAuthority: this.poolAuthority,
-                config: virtualPool.poolState.config,
-                virtualPool: pool,
-                tokenBaseAccount,
-                baseVault: virtualPool.poolState.baseVault,
-                baseMint: virtualPool.poolState.baseMint,
-                leftoverReceiver,
-                tokenBaseProgram,
-            })
-            .instruction()
-        if (
+        const instruction = getWithdrawLeftoverInstruction({
+            ...(await this.programAccounts()),
+            config: virtualPool.poolState.config,
+            virtualPool: pool,
+            tokenBaseAccount,
+            baseVault: virtualPool.poolState.baseVault,
+            baseMint: virtualPool.poolState.baseMint,
+            leftoverReceiver,
+            tokenBaseProgram,
+        })
+        const chargesTransferFee =
             await this.leftoverWithdrawalChargesTransferFee(
                 virtualPool,
                 tokenBaseProgram
             )
-        ) {
-            for (const key of instruction.keys) {
-                if (key.pubkey.equals(leftoverReceiver)) {
-                    key.isSigner = true
-                }
-            }
+        return {
+            instructions: [
+                ...preInstructions,
+                chargesTransferFee
+                    ? withSigner(
+                          instruction,
+                          leftoverReceiver,
+                          params.leftoverReceiver
+                      )
+                    : instruction,
+            ],
         }
-
-        return new Transaction().add(...preInstructions, instruction)
     }
 
     async createDammV1MigrationMetadata(
         params: CreateDammV1MigrationMetadataParams
-    ): Promise<Transaction> {
+    ): Promise<{ instructions: Instruction[] }> {
         const { virtualPool, config, payer } = params
+        const { eventAuthority, program } = await this.programAccounts()
 
-        return this.program.methods
-            .migrationMeteoraDammCreateMetadata()
-            .accountsPartial({
-                virtualPool,
-                config,
-                migrationMetadata: deriveDammV1MigrationMetadataAddress(
-                    new PublicKey(virtualPool)
-                ),
-                payer,
-                systemProgram: SystemProgram.programId,
-            })
-            .transaction()
+        return {
+            instructions: [
+                getMigrationMeteoraDammCreateMetadataInstruction({
+                    virtualPool,
+                    config,
+                    migrationMetadata:
+                        await deriveDammV1MigrationMetadataAddress(virtualPool),
+                    payer,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                    eventAuthority,
+                    program,
+                }),
+            ],
+        }
     }
 
     /**
@@ -263,48 +279,53 @@ export class MigrationService extends DynamicBondingCurveProgram {
      * each vault that does not exist yet.
      */
     private async ensureDynamicVaults(
-        payer: PublicKey,
-        mints: [PublicKey, PublicKey],
-        vaultProgram: Program<Vault>
+        payer: TransactionSigner,
+        mints: [Address, Address]
     ): Promise<{
         vaults: {
-            vault: PublicKey
-            tokenVault: PublicKey
-            lpMint: PublicKey
+            vault: Address
+            tokenVault: Address
+            lpMint: Address
         }[]
-        preInstructions: TransactionInstruction[]
+        preInstructions: Instruction[]
     }> {
-        const pdas = mints.map((mint) => deriveVaultPdas(mint))
-        const accounts = await Promise.all(
-            pdas.map(({ vaultPda }) =>
-                vaultProgram.account.vault.fetchNullable(vaultPda)
-            )
+        const pdas = await Promise.all(
+            mints.map((mint) => deriveVaultPdas(mint))
         )
-        const preInstructions: TransactionInstruction[] = []
+        const accounts = await Promise.all(
+            pdas.map(({ vaultPda }) => fetchEncodedAccount(this.rpc, vaultPda))
+        )
+        const preInstructions: Instruction[] = []
         const vaults = []
         for (const [i, mint] of mints.entries()) {
             const account = accounts[i]
-            if (!account) {
+            // A vault address that holds lamports and no data is not initialized yet.
+            const vault =
+                account.exists && account.data.length > 0
+                    ? getVaultDecoder().decode(account.data)
+                    : null
+            if (!vault) {
                 preInstructions.push(
-                    await createInitializePermissionlessDynamicVaultIx(
+                    createInitializePermissionlessDynamicVaultIx(
                         mint,
                         pdas[i],
-                        payer,
-                        vaultProgram
+                        payer
                     )
                 )
             }
             vaults.push({
                 vault: pdas[i].vaultPda,
                 tokenVault: pdas[i].tokenVaultPda,
-                lpMint: account?.lpMint ?? pdas[i].lpMintPda,
+                lpMint: vault ? vault.lpMint : pdas[i].lpMintPda,
             })
         }
         return { vaults, preInstructions }
     }
 
     /** Build a transaction that migrates a completed virtual pool to DAMM v1. */
-    async migrateToDammV1(params: MigrateToDammV1Params): Promise<Transaction> {
+    async migrateToDammV1(
+        params: MigrateToDammV1Params
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, payer } = params
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
@@ -316,78 +337,82 @@ export class MigrationService extends DynamicBondingCurveProgram {
         const { baseMint } = virtualPool.poolState
         const { quoteMint } = poolConfigState
 
-        const dammPool = deriveDammV1PoolAddress(
+        const dammPool = await deriveDammV1PoolAddress(
             dammConfig,
             baseMint,
             quoteMint
         )
-        const lpMint = deriveDammV1LpMintAddress(dammPool)
+        const lpMint = await deriveDammV1LpMintAddress(dammPool)
         const {
             vaults: [a, b],
             preInstructions,
-        } = await this.ensureDynamicVaults(
-            payer,
-            [baseMint, quoteMint],
-            createDynamicVaultProgram(this.connection, this.commitment)
-        )
-
-        const transaction = await this.program.methods
-            .migrateMeteoraDamm()
-            .accountsPartial({
-                virtualPool: pool,
-                migrationMetadata: deriveDammV1MigrationMetadataAddress(pool),
-                config: virtualPool.poolState.config,
-                poolAuthority: this.poolAuthority,
-                pool: dammPool,
-                dammConfig,
+        } = await this.ensureDynamicVaults(payer, [baseMint, quoteMint])
+        const { poolAuthority } = await this.programAccounts()
+        const [
+            migrationMetadata,
+            aVaultLp,
+            bVaultLp,
+            virtualPoolLp,
+            protocolTokenAFee,
+            protocolTokenBFee,
+            mintMetadata,
+        ] = await Promise.all([
+            deriveDammV1MigrationMetadataAddress(pool),
+            deriveDammV1VaultLPAddress(a.vault, dammPool),
+            deriveDammV1VaultLPAddress(b.vault, dammPool),
+            findAssociatedTokenAccount(
                 lpMint,
-                tokenAMint: baseMint,
-                tokenBMint: quoteMint,
-                aVault: a.vault,
-                bVault: b.vault,
-                aTokenVault: a.tokenVault,
-                bTokenVault: b.tokenVault,
-                aVaultLpMint: a.lpMint,
-                bVaultLpMint: b.lpMint,
-                aVaultLp: deriveDammV1VaultLPAddress(a.vault, dammPool),
-                bVaultLp: deriveDammV1VaultLPAddress(b.vault, dammPool),
-                baseVault: virtualPool.poolState.baseVault,
-                quoteVault: virtualPool.poolState.quoteVault,
-                virtualPoolLp: getAssociatedTokenAddressSync(
-                    lpMint,
-                    this.poolAuthority,
-                    true,
-                    TOKEN_PROGRAM_ID
-                ),
-                protocolTokenAFee: deriveDammV1ProtocolFeeAddress(
-                    baseMint,
-                    dammPool
-                ),
-                protocolTokenBFee: deriveDammV1ProtocolFeeAddress(
-                    quoteMint,
-                    dammPool
-                ),
-                payer,
-                rent: SYSVAR_RENT_PUBKEY,
-                mintMetadata: deriveMintMetadata(lpMint),
-                metadataProgram: METAPLEX_PROGRAM_ID,
-                ammProgram: DAMM_V1_PROGRAM_ID,
-                vaultProgram: VAULT_PROGRAM_ID,
-                tokenProgram: TOKEN_PROGRAM_ID,
-                associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
-            })
-            .preInstructions(preInstructions)
-            .transaction()
+                poolAuthority,
+                TOKEN_PROGRAM_ADDRESS
+            ),
+            deriveDammV1ProtocolFeeAddress(baseMint, dammPool),
+            deriveDammV1ProtocolFeeAddress(quoteMint, dammPool),
+            deriveMintMetadata(lpMint),
+        ])
 
-        return transaction.add(
-            ComputeBudgetProgram.setComputeUnitLimit({
-                units: MIGRATE_DAMM_V1_COMPUTE_UNITS,
-            })
-        )
+        return {
+            instructions: [
+                ...preInstructions,
+                getMigrateMeteoraDammInstruction({
+                    virtualPool: pool,
+                    migrationMetadata,
+                    config: virtualPool.poolState.config,
+                    poolAuthority,
+                    pool: dammPool,
+                    dammConfig,
+                    lpMint,
+                    tokenAMint: baseMint,
+                    tokenBMint: quoteMint,
+                    aVault: a.vault,
+                    bVault: b.vault,
+                    aTokenVault: a.tokenVault,
+                    bTokenVault: b.tokenVault,
+                    aVaultLpMint: a.lpMint,
+                    bVaultLpMint: b.lpMint,
+                    aVaultLp,
+                    bVaultLp,
+                    baseVault: virtualPool.poolState.baseVault,
+                    quoteVault: virtualPool.poolState.quoteVault,
+                    virtualPoolLp,
+                    protocolTokenAFee,
+                    protocolTokenBFee,
+                    payer,
+                    mintMetadata,
+                    metadataProgram: METAPLEX_PROGRAM_ID,
+                    ammProgram: DAMM_V1_PROGRAM_ID,
+                    vaultProgram: VAULT_PROGRAM_ID,
+                    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+                    associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+                    systemProgram: SYSTEM_PROGRAM_ADDRESS,
+                }),
+            ],
+        }
     }
 
     /** Build a transaction that locks the partner's or the creator's DAMM v1 LP tokens. */
-    async lockDammV1LpToken(params: DammLpTokenParams): Promise<Transaction> {
+    async lockDammV1LpToken(
+        params: DammLpTokenParams
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, payer, isPartner } = params
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
@@ -402,83 +427,85 @@ export class MigrationService extends DynamicBondingCurveProgram {
             ? poolConfigState.feeClaimer
             : virtualPool.poolState.creator
 
-        const dammPool = deriveDammV1PoolAddress(
+        const dammPool = await deriveDammV1PoolAddress(
             dammConfig,
             baseMint,
             quoteMint
         )
-        const lpMint = deriveDammV1LpMintAddress(dammPool)
+        const lpMint = await deriveDammV1LpMintAddress(dammPool)
         const {
             vaults: [a, b],
             preInstructions,
-        } = await this.ensureDynamicVaults(
-            payer,
-            [baseMint, quoteMint],
-            createDynamicVaultProgram(this.connection, this.commitment)
-        )
+        } = await this.ensureDynamicVaults(payer, [baseMint, quoteMint])
 
-        const lockEscrow = deriveDammV1LockEscrowAddress(dammPool, owner)
-        if (
-            !(await this.connection.getAccountInfo(lockEscrow, this.commitment))
-        ) {
+        const lockEscrow = await deriveDammV1LockEscrowAddress(dammPool, owner)
+        const lockEscrowAccount = await fetchEncodedAccount(
+            this.rpc,
+            lockEscrow
+        )
+        // A lock escrow address that holds lamports and no data is not created yet.
+        if (!lockEscrowAccount.exists || lockEscrowAccount.data.length === 0) {
             preInstructions.push(
-                await createLockEscrowIx(
-                    payer,
-                    dammPool,
-                    lpMint,
-                    owner,
-                    lockEscrow,
-                    createDammV1Program(this.connection, this.commitment)
-                )
+                createLockEscrowIx(payer, dammPool, lpMint, owner, lockEscrow)
             )
         }
-        const escrowVault = getAssociatedTokenAddressSync(
+        const escrowVault = await findAssociatedTokenAccount(
             lpMint,
             lockEscrow,
-            true,
-            TOKEN_PROGRAM_ID
+            TOKEN_PROGRAM_ADDRESS
         )
         preInstructions.push(
-            createAssociatedTokenAccountIdempotentInstruction(
+            getCreateAssociatedTokenIdempotentInstruction({
                 payer,
-                escrowVault,
-                lockEscrow,
-                lpMint,
-                TOKEN_PROGRAM_ID
-            )
-        )
-
-        return this.program.methods
-            .migrateMeteoraDammLockLpToken()
-            .accountsPartial({
-                virtualPool: pool,
-                migrationMetadata: deriveDammV1MigrationMetadataAddress(pool),
-                poolAuthority: this.poolAuthority,
-                pool: dammPool,
-                lpMint,
-                lockEscrow,
-                owner,
-                sourceTokens: getAssociatedTokenAddressSync(
-                    lpMint,
-                    this.poolAuthority,
-                    true
-                ),
-                escrowVault,
-                aVault: a.vault,
-                bVault: b.vault,
-                aVaultLp: deriveDammV1VaultLPAddress(a.vault, dammPool),
-                bVaultLp: deriveDammV1VaultLPAddress(b.vault, dammPool),
-                aVaultLpMint: a.lpMint,
-                bVaultLpMint: b.lpMint,
-                ammProgram: DAMM_V1_PROGRAM_ID,
-                tokenProgram: TOKEN_PROGRAM_ID,
+                ata: escrowVault,
+                owner: lockEscrow,
+                mint: lpMint,
+                tokenProgram: TOKEN_PROGRAM_ADDRESS,
             })
-            .preInstructions(preInstructions)
-            .transaction()
+        )
+        const { poolAuthority } = await this.programAccounts()
+        const [migrationMetadata, sourceTokens, aVaultLp, bVaultLp] =
+            await Promise.all([
+                deriveDammV1MigrationMetadataAddress(pool),
+                findAssociatedTokenAccount(
+                    lpMint,
+                    poolAuthority,
+                    TOKEN_PROGRAM_ADDRESS
+                ),
+                deriveDammV1VaultLPAddress(a.vault, dammPool),
+                deriveDammV1VaultLPAddress(b.vault, dammPool),
+            ])
+
+        return {
+            instructions: [
+                ...preInstructions,
+                getMigrateMeteoraDammLockLpTokenInstruction({
+                    virtualPool: pool,
+                    migrationMetadata,
+                    poolAuthority,
+                    pool: dammPool,
+                    lpMint,
+                    lockEscrow,
+                    owner,
+                    sourceTokens,
+                    escrowVault,
+                    aVault: a.vault,
+                    bVault: b.vault,
+                    aVaultLp,
+                    bVaultLp,
+                    aVaultLpMint: a.lpMint,
+                    bVaultLpMint: b.lpMint,
+                    ammProgram: DAMM_V1_PROGRAM_ID,
+                    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+                }),
+            ],
+        }
     }
 
     /** Build a transaction that sends the partner's or the creator's DAMM v1 LP tokens to them. */
-    async claimDammV1LpToken(params: DammLpTokenParams): Promise<Transaction> {
+    async claimDammV1LpToken(
+        params: DammLpTokenParams
+    ): Promise<{ instructions: Instruction[] }> {
         const { pool, payer, isPartner } = params
         const { virtualPool, poolConfigState } =
             await this.getPoolWithConfig(pool)
@@ -491,46 +518,50 @@ export class MigrationService extends DynamicBondingCurveProgram {
             ? poolConfigState.feeClaimer
             : virtualPool.poolState.creator
 
-        const dammPool = deriveDammV1PoolAddress(
+        const dammPool = await deriveDammV1PoolAddress(
             dammConfig,
             virtualPool.poolState.baseMint,
             poolConfigState.quoteMint
         )
-        const lpMint = deriveDammV1LpMintAddress(dammPool)
-        const destinationToken = getAssociatedTokenAddressSync(
-            lpMint,
-            owner,
-            true,
-            TOKEN_PROGRAM_ID
-        )
-
-        return this.program.methods
-            .migrateMeteoraDammClaimLpToken()
-            .accountsPartial({
-                virtualPool: pool,
-                migrationMetadata: deriveDammV1MigrationMetadataAddress(pool),
-                poolAuthority: this.poolAuthority,
-                lpMint,
-                sourceToken: getAssociatedTokenAddressSync(
+        const lpMint = await deriveDammV1LpMintAddress(dammPool)
+        const { poolAuthority } = await this.programAccounts()
+        const [destinationToken, sourceToken, migrationMetadata] =
+            await Promise.all([
+                findAssociatedTokenAccount(
                     lpMint,
-                    this.poolAuthority,
-                    true
+                    owner,
+                    TOKEN_PROGRAM_ADDRESS
                 ),
-                destinationToken,
-                owner,
-                sender: payer,
-                tokenProgram: TOKEN_PROGRAM_ID,
-            })
-            .preInstructions([
-                createAssociatedTokenAccountIdempotentInstruction(
+                findAssociatedTokenAccount(
+                    lpMint,
+                    poolAuthority,
+                    TOKEN_PROGRAM_ADDRESS
+                ),
+                deriveDammV1MigrationMetadataAddress(pool),
+            ])
+
+        return {
+            instructions: [
+                getCreateAssociatedTokenIdempotentInstruction({
                     payer,
+                    ata: destinationToken,
+                    owner,
+                    mint: lpMint,
+                    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+                }),
+                getMigrateMeteoraDammClaimLpTokenInstruction({
+                    virtualPool: pool,
+                    migrationMetadata,
+                    poolAuthority,
+                    lpMint,
+                    sourceToken,
                     destinationToken,
                     owner,
-                    lpMint,
-                    TOKEN_PROGRAM_ID
-                ),
-            ])
-            .transaction()
+                    sender: payer,
+                    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+                }),
+            ],
+        }
     }
 
     /**
@@ -551,65 +582,74 @@ export class MigrationService extends DynamicBondingCurveProgram {
         const { baseMint } = virtualPool.poolState
         const { quoteMint } = poolConfigState
 
-        const dammPool = deriveDammV2PoolAddress(
+        const dammPool = await deriveDammV2PoolAddress(
             dammConfig,
             baseMint,
             quoteMint
         )
-        const firstPositionNftKeypair = Keypair.generate()
-        const secondPositionNftKeypair = Keypair.generate()
-
-        const transaction = await this.program.methods
-            .migrationDammV2()
-            .accountsStrict({
-                virtualPool: pool,
-                migrationMetadata: deriveDammV2MigrationMetadataAddress(pool),
-                config: virtualPool.poolState.config,
-                poolAuthority: this.poolAuthority,
-                pool: dammPool,
-                firstPositionNftMint: firstPositionNftKeypair.publicKey,
-                firstPosition: derivePositionAddress(
-                    firstPositionNftKeypair.publicKey
-                ),
-                firstPositionNftAccount: derivePositionNftAccount(
-                    firstPositionNftKeypair.publicKey
-                ),
-                secondPositionNftMint: secondPositionNftKeypair.publicKey,
-                secondPosition: derivePositionAddress(
-                    secondPositionNftKeypair.publicKey
-                ),
-                secondPositionNftAccount: derivePositionNftAccount(
-                    secondPositionNftKeypair.publicKey
-                ),
-                dammPoolAuthority: deriveDammV2PoolAuthority(),
-                ammProgram: DAMM_V2_PROGRAM_ID,
-                baseMint,
-                quoteMint,
-                tokenAVault: deriveDammV2TokenVaultAddress(dammPool, baseMint),
-                tokenBVault: deriveDammV2TokenVaultAddress(dammPool, quoteMint),
-                baseVault: virtualPool.poolState.baseVault,
-                quoteVault: virtualPool.poolState.quoteVault,
-                payer,
-                tokenBaseProgram: getTokenProgram(poolConfigState.tokenType),
-                tokenQuoteProgram: getTokenProgram(
-                    poolConfigState.quoteTokenFlag
-                ),
-                token2022Program: TOKEN_2022_PROGRAM_ID,
-                systemProgram: SystemProgram.programId,
-                dammEventAuthority: deriveDammV2EventAuthority(),
-            })
-            .remainingAccounts([
-                { isSigner: false, isWritable: false, pubkey: dammConfig },
+        const [firstPositionNftKeypair, secondPositionNftKeypair] =
+            await Promise.all([
+                generateKeyPairSigner(),
+                generateKeyPairSigner(),
             ])
-            .transaction()
-        transaction.add(
-            ComputeBudgetProgram.setComputeUnitLimit({
-                units: MIGRATE_DAMM_V2_COMPUTE_UNITS,
-            })
-        )
+        const [
+            { poolAuthority },
+            migrationMetadata,
+            firstPosition,
+            firstPositionNftAccount,
+            secondPosition,
+            secondPositionNftAccount,
+            dammPoolAuthority,
+            tokenAVault,
+            tokenBVault,
+            dammEventAuthority,
+        ] = await Promise.all([
+            this.programAccounts(),
+            deriveDammV2MigrationMetadataAddress(pool),
+            derivePositionAddress(firstPositionNftKeypair.address),
+            derivePositionNftAccount(firstPositionNftKeypair.address),
+            derivePositionAddress(secondPositionNftKeypair.address),
+            derivePositionNftAccount(secondPositionNftKeypair.address),
+            deriveDammV2PoolAuthority(),
+            deriveDammV2TokenVaultAddress(dammPool, baseMint),
+            deriveDammV2TokenVaultAddress(dammPool, quoteMint),
+            deriveDammV2EventAuthority(),
+        ])
+
+        const instruction = getMigrationDammV2Instruction({
+            virtualPool: pool,
+            migrationMetadata,
+            config: virtualPool.poolState.config,
+            poolAuthority,
+            pool: dammPool,
+            firstPositionNftMint: firstPositionNftKeypair,
+            firstPosition,
+            firstPositionNftAccount,
+            secondPositionNftMint: secondPositionNftKeypair,
+            secondPosition,
+            secondPositionNftAccount,
+            dammPoolAuthority,
+            ammProgram: DAMM_V2_PROGRAM_ID,
+            baseMint,
+            quoteMint,
+            tokenAVault,
+            tokenBVault,
+            baseVault: virtualPool.poolState.baseVault,
+            quoteVault: virtualPool.poolState.quoteVault,
+            payer,
+            tokenBaseProgram: getTokenProgram(poolConfigState.tokenType),
+            tokenQuoteProgram: getTokenProgram(poolConfigState.quoteTokenFlag),
+            token2022Program: TOKEN_2022_PROGRAM_ADDRESS,
+            systemProgram: SYSTEM_PROGRAM_ADDRESS,
+            dammEventAuthority,
+        })
 
         return {
-            transaction,
+            instructions: [
+                withRemainingAccounts(instruction, [
+                    { address: dammConfig, role: AccountRole.READONLY },
+                ]),
+            ],
             firstPositionNftKeypair,
             secondPositionNftKeypair,
         }
