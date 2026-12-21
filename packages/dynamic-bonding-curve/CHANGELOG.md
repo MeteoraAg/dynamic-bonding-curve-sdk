@@ -8,6 +8,7 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 
 - A client generated from the IDL with Codama, exported next to the services. For each instruction of the program it has a builder and a parser (`get<Name>Instruction`, `parse<Name>Instruction`), for each account a decoder and fetchers (`decode<Name>`, `fetch<Name>`, `fetchAll<Name>`), and for each event a decoder (`get<Name>EventDecoder`), with the program's errors as `DYNAMIC_BONDING_CURVE_ERROR__<NAME>`.
 - The constants `DEFAULT_ADDRESS`, `NATIVE_MINT` and `NATIVE_MINT_2022`, and the types `DbcRpc` and `ProgramAccount`. `getTransferFeeConfig` on `./math`.
+- `swap`, `swap2` and `swap2WithTransferHook` take an optional `receiver`. The output goes to the receiver's associated token account, which the payer creates when it is missing. The input still comes from `owner`, who signs. A receiver other than `owner` gets a SOL output as SOL, with the rent of the temporary wrapped SOL account it goes through (PR #121, seekdaseek).
 
 ### Changed
 
@@ -28,6 +29,10 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 
 - `createDbcProgram`, the `CreateDammV1MigrationMetadataAccounts` type, the `connection`, `commitment` and `program` properties of the client and the `program` property of the services. The client has `rpc`.
 - The dependencies `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token` and `bn.js`.
+
+### Fixed
+
+- `swap2WithTransferHook`, `claimPartnerTradingFee2` and `claimCreatorTradingFee2` resolve the transfer hook's accounts when the same transaction creates the token account that receives the base token. A hook that derives an account from that token account's data made these calls throw (issue #122).
 
 ## [2.0.1] - 2026-11-13
 

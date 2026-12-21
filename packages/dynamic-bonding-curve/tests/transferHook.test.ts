@@ -1,5 +1,7 @@
 import {
     generateKeyPairSigner,
+    getAddressEncoder,
+    getProgramDerivedAddress,
     unwrapOption,
     type Account,
     type Address,
@@ -7,7 +9,12 @@ import {
     type KeyPairSigner,
     type TransactionSigner,
 } from '@solana/kit'
-import { fetchMint, type Mint } from '@solana-program/token-2022'
+import {
+    fetchMint,
+    getExtraAccountMetasEncoder,
+    TOKEN_2022_PROGRAM_ADDRESS,
+    type Mint,
+} from '@solana-program/token-2022'
 import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
@@ -29,11 +36,13 @@ import { buildTestCurveConfig, fundSol } from './utils/common'
 import { createSvmRpc } from './utils/rpc'
 import { initializeSVM, sendTransaction } from './utils/svm'
 import {
+    associatedTokenAddress,
     createNativeMint,
     getOrCreateAssociatedTokenAccount,
     getTokenAmount,
 } from './utils/token'
 import {
+    deriveExtraAccountMetaList,
     getCounterValue,
     getTransferHookRemainingAccounts,
     initializeExtraAccountMetaListInstruction,
@@ -167,6 +176,93 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
 
         expect(await dbcClient.state.getPool(pool)).not.toBeNull()
         expect(await getCounterValue(svm, baseMint.address)).toBe(1)
+    })
+
+    test('swap2WithTransferHook sends the output to a receiver', async () => {
+        const { baseMint, pool } = await createPoolAndHookAccounts()
+        const receiver = await generateKeyPairSigner()
+
+        const { instructions } = await dbcClient.pool.swap2WithTransferHook({
+            swapMode: SwapMode.ExactIn,
+            swapBaseForQuote: false,
+            amountIn: 1_000_000n,
+            minimumAmountOut: 0n,
+            owner: user,
+            pool,
+            referralTokenAccount: null,
+            receiver: receiver.address,
+        })
+        await sendTransaction(svm, instructions, user)
+
+        const receiverAccount = await associatedTokenAddress(
+            baseMint.address,
+            receiver.address,
+            TOKEN_2022_PROGRAM_ADDRESS
+        )
+        const userAccount = await associatedTokenAddress(
+            baseMint.address,
+            user.address,
+            TOKEN_2022_PROGRAM_ADDRESS
+        )
+        expect(getTokenAmount(svm, receiverAccount) > 0n).toBe(true)
+        expect(svm.getAccount(userAccount).exists).toBe(false)
+        expect(await getCounterValue(svm, baseMint.address)).toBe(1)
+    })
+
+    test('swap2WithTransferHook resolves hook accounts for a token account the swap creates', async () => {
+        const { baseMint, pool } = await createPoolAndHookAccounts()
+        await useDestinationOwnerHookAccount(baseMint.address)
+        const receiver = await generateKeyPairSigner()
+        const params: Swap2Params = {
+            swapMode: SwapMode.ExactIn,
+            swapBaseForQuote: false,
+            amountIn: 1_000_000n,
+            minimumAmountOut: 0n,
+            owner: user,
+            pool,
+            referralTokenAccount: null,
+        }
+
+        const [own, received] = await Promise.all([
+            dbcClient.pool.swap2WithTransferHook(params),
+            dbcClient.pool.swap2WithTransferHook({
+                ...params,
+                receiver: receiver.address,
+            }),
+        ])
+
+        const userRecord = await deriveRecordAccount(user.address)
+        const receiverRecord = await deriveRecordAccount(receiver.address)
+        const ownAccounts = getSwapInstruction(own.instructions).accounts!
+        const receivedAccounts = getSwapInstruction(
+            received.instructions
+        ).accounts!
+        expect(ownAccounts.map(({ address }) => address)).toContain(userRecord)
+        const receivedAddresses = receivedAccounts.map(({ address }) => address)
+        expect(receivedAddresses).toContain(receiverRecord)
+        expect(receivedAddresses).not.toContain(userRecord)
+    })
+
+    test('claimPartnerTradingFee2 resolves hook accounts for a receiver without a token account', async () => {
+        const { baseMint, pool } = await createPoolAndHookAccounts()
+        await useDestinationOwnerHookAccount(baseMint.address)
+        const receiver = await generateKeyPairSigner()
+
+        const { instructions } =
+            await dbcClient.partner.claimPartnerTradingFee2({
+                feeClaimer: partner,
+                payer: partner,
+                pool,
+                maxBaseAmount: 1n,
+                maxQuoteAmount: 1n,
+                receiver: receiver.address,
+            })
+
+        expect(
+            instructions.flatMap(({ accounts }) =>
+                (accounts ?? []).map(({ address }) => address)
+            )
+        ).toContain(await deriveRecordAccount(receiver.address))
     })
 
     test('swap2WithTransferHook skips base referral hook accounts when the referral fee is in quote', async () => {
@@ -588,6 +684,46 @@ async function createPoolAndHookAccounts() {
         baseMint,
         pool: await derivePool(config.address, baseMint.address),
     }
+}
+
+async function useDestinationOwnerHookAccount(mint: Address) {
+    const list = await deriveExtraAccountMetaList(mint)
+    const current = svm.getAccount(list)
+    if (!current.exists) throw new Error('extra account meta list not found')
+    svm.setAccount({
+        ...current,
+        data: new Uint8Array(
+            getExtraAccountMetasEncoder().encode([
+                {
+                    config: {
+                        __kind: 'ProgramPda',
+                        seeds: [
+                            {
+                                __kind: 'Literal',
+                                bytes: new TextEncoder().encode('record'),
+                            },
+                            {
+                                __kind: 'AccountData',
+                                accountIndex: 2,
+                                dataIndex: 32,
+                                length: 32,
+                            },
+                        ],
+                    },
+                    isSigner: false,
+                    isWritable: false,
+                },
+            ])
+        ),
+    })
+}
+
+async function deriveRecordAccount(wallet: Address): Promise<Address> {
+    const [record] = await getProgramDerivedAddress({
+        programAddress: TRANSFER_HOOK_COUNTER_PROGRAM_ID,
+        seeds: ['record', getAddressEncoder().encode(wallet)],
+    })
+    return record
 }
 
 function derivePool(config: Address, baseMint: Address): Promise<Address> {

@@ -11,6 +11,7 @@ import { getCurrentPoint, type DbcRpc } from './chain'
 import {
     findAssociatedTokenAccount,
     getOrCreateATAInstruction,
+    getTemporaryWrappedSolAccount,
     unwrapSOLInstruction,
     wrapSOLInstruction,
 } from './token'
@@ -26,6 +27,10 @@ import {
 const SYSVAR_INSTRUCTIONS_ADDRESS = address(
     'Sysvar1nstructions1111111111111111111111111'
 )
+
+// seed of the owner-derived wrapped SOL account that carries a SOL output to
+// another wallet, opened and closed in the same transaction
+const SWAP_WSOL_SEED = 'dbc-swap-wsol'
 
 /**
  * Whether the rate limiter applies to a swap right now, for callers who build
@@ -119,31 +124,46 @@ export async function prepareSwapAccounts(params: {
     postInstructions: Instruction[]
     remainingAccounts: AccountMeta[]
 }> {
-    const [
-        { ataPubkey: inputTokenAccount, ix: createInputAtaIx },
-        { ataPubkey: outputTokenAccount, ix: createOutputAtaIx },
-    ] = await Promise.all([
-        getOrCreateSwapTokenAccount(
-            params,
-            params.inputMint,
-            params.inputOwner.address,
-            params.inputTokenProgram
-        ),
-        getOrCreateSwapTokenAccount(
-            params,
-            params.outputMint,
-            params.outputOwner,
-            params.outputTokenProgram
-        ),
-    ])
+    // Closing another wallet's wrapped SOL account needs its signature, so a
+    // SOL output for another wallet goes through a temporary account of the
+    // owner's that closes to it.
+    const solToOtherWallet =
+        isNativeSol(params.outputMint) &&
+        params.outputOwner !== params.unwrapAuthority.address
+    const [{ ataPubkey: inputTokenAccount, ix: createInputAtaIx }, output] =
+        await Promise.all([
+            getOrCreateSwapTokenAccount(
+                params,
+                params.inputMint,
+                params.inputOwner.address,
+                params.inputTokenProgram
+            ),
+            solToOtherWallet
+                ? getTemporaryWrappedSolAccount({
+                      rpc: params.rpc,
+                      payer: params.payer,
+                      owner: params.unwrapAuthority,
+                      seed: SWAP_WSOL_SEED,
+                      destination: params.outputOwner,
+                      tokenProgram: params.outputTokenProgram,
+                  })
+                : getOrCreateSwapTokenAccount(
+                      params,
+                      params.outputMint,
+                      params.outputOwner,
+                      params.outputTokenProgram
+                  ).then(({ ataPubkey, ix }) => ({
+                      address: ataPubkey,
+                      openInstructions: ix ? [ix] : [],
+                      closeInstruction: undefined,
+                  })),
+        ])
 
     const preInstructions: Instruction[] = []
     if (createInputAtaIx) {
         preInstructions.push(createInputAtaIx)
     }
-    if (createOutputAtaIx) {
-        preInstructions.push(createOutputAtaIx)
-    }
+    preInstructions.push(...output.openInstructions)
     if (isNativeSol(params.inputMint)) {
         preInstructions.push(
             ...wrapSOLInstruction(
@@ -154,14 +174,18 @@ export async function prepareSwapAccounts(params: {
         )
     }
 
+    const unwrapsOutput = isNativeSol(params.outputMint) && !solToOtherWallet
     const postInstructions: Instruction[] = []
-    if (isNativeSol(params.inputMint) || isNativeSol(params.outputMint)) {
+    if (isNativeSol(params.inputMint) || unwrapsOutput) {
         postInstructions.push(
             await unwrapSOLInstruction(
                 params.unwrapAuthority,
                 params.unwrapAuthority.address
             )
         )
+    }
+    if (output.closeInstruction) {
+        postInstructions.push(output.closeInstruction)
     }
 
     const remainingAccounts: AccountMeta[] = params.includeInstructionSysvar
@@ -175,7 +199,7 @@ export async function prepareSwapAccounts(params: {
 
     return {
         inputTokenAccount,
-        outputTokenAccount,
+        outputTokenAccount: output.address,
         preInstructions,
         postInstructions,
         remainingAccounts,

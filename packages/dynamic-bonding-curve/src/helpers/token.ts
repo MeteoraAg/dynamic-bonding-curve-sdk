@@ -1,5 +1,6 @@
 import {
     AccountRole,
+    createAddressWithSeed,
     fetchEncodedAccount,
     fetchEncodedAccounts,
     unwrapOption,
@@ -8,13 +9,18 @@ import {
     type Instruction,
     type TransactionSigner,
 } from '@solana/kit'
-import { getTransferSolInstruction } from '@solana-program/system'
+import {
+    getAllocateWithSeedInstruction,
+    getTransferSolInstruction,
+} from '@solana-program/system'
 import {
     fetchMaybeMint,
     findAssociatedTokenPda,
     getCloseAccountInstruction,
     getCreateAssociatedTokenIdempotentInstruction,
+    getInitializeAccount3Instruction,
     getSyncNativeInstructionDataEncoder,
+    getTokenSize,
     TOKEN_2022_PROGRAM_ADDRESS,
     TOKEN_PROGRAM_ADDRESS,
     type Mint,
@@ -248,5 +254,61 @@ export async function getSwapQuoteTransferFees(
         ...(quoteMint ? { quoteMint } : {}),
         ...(baseMint ? { baseMint } : {}),
         currentEpoch: epochInfo.epoch,
+    }
+}
+
+/**
+ * A wrapped SOL account derived from `owner` and `seed`, to open before and
+ * close to `destination` after the instructions that fill it, so its balance
+ * arrives at `destination` as SOL with the account's rent.
+ */
+export async function getTemporaryWrappedSolAccount(params: {
+    rpc: DbcRpc
+    payer: TransactionSigner
+    owner: TransactionSigner
+    seed: string
+    destination: Address
+    tokenProgram: Address
+}): Promise<{
+    address: Address
+    openInstructions: Instruction[]
+    closeInstruction: Instruction
+}> {
+    const { rpc, payer, owner, seed, destination, tokenProgram } = params
+    const address = await createAddressWithSeed({
+        baseAddress: owner.address,
+        seed,
+        programAddress: tokenProgram,
+    })
+    const accountSize = getTokenSize()
+    return {
+        address,
+        // createAccountWithSeed fails once anyone sends lamports to this
+        // address, so fund and allocate it separately
+        openInstructions: [
+            getTransferSolInstruction({
+                source: payer,
+                destination: address,
+                amount: await rpc
+                    .getMinimumBalanceForRentExemption(BigInt(accountSize))
+                    .send(),
+            }),
+            getAllocateWithSeedInstruction({
+                newAccount: address,
+                baseAccount: owner,
+                base: owner.address,
+                seed,
+                space: accountSize,
+                programAddress: tokenProgram,
+            }),
+            getInitializeAccount3Instruction(
+                { account: address, mint: NATIVE_MINT, owner: owner.address },
+                { programAddress: tokenProgram }
+            ),
+        ],
+        closeInstruction: getCloseAccountInstruction(
+            { account: address, destination, owner },
+            { programAddress: tokenProgram }
+        ),
     }
 }

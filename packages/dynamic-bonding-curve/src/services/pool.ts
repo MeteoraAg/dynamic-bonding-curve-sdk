@@ -41,12 +41,13 @@ export class PoolService extends DynamicBondingCurveProgram {
     /**
      * Pool state, token accounts and the instruction accounts shared by the
      * swap builders. Wraps SOL on the input side and unwraps it after the swap
-     * when either side is SOL.
+     * when either side is SOL. A SOL output reaches `receiver` as SOL.
      */
     private async prepareSwap(params: {
         pool: Address
         owner: TransactionSigner
         payer?: TransactionSigner
+        receiver?: Address
         referralTokenAccount: Address | null
         swapBaseForQuote: boolean
         amountIn: bigint
@@ -81,7 +82,7 @@ export class PoolService extends DynamicBondingCurveProgram {
             rpc: this.rpc,
             payer: params.payer ?? owner,
             inputOwner: owner,
-            outputOwner: owner.address,
+            outputOwner: params.receiver ?? owner.address,
             unwrapAuthority: owner,
             inputMint,
             outputMint,
@@ -237,6 +238,7 @@ export class PoolService extends DynamicBondingCurveProgram {
                       source: baseVault,
                       destination: accounts.outputTokenAccount,
                       authority: poolAuthority,
+                      recipient: params.receiver ?? owner.address,
                   },
         ]
         if (

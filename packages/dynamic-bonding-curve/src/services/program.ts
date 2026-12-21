@@ -1,5 +1,4 @@
 import {
-    createAddressWithSeed,
     fetchEncodedAccount,
     unwrapOption,
     type Account,
@@ -8,17 +7,10 @@ import {
     type Instruction,
     type TransactionSigner,
 } from '@solana/kit'
-import {
-    getAllocateWithSeedInstruction,
-    getTransferSolInstruction,
-    SYSTEM_PROGRAM_ADDRESS,
-} from '@solana-program/system'
+import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
 import {
     decodeMint,
     fetchMaybeMint,
-    getCloseAccountInstruction,
-    getInitializeAccount3Instruction,
-    getTokenSize,
     resolveExtraAccountMetasForExecute,
     TOKEN_2022_PROGRAM_ADDRESS,
     TOKEN_PROGRAM_ADDRESS,
@@ -72,12 +64,12 @@ import {
     DEFAULT_ADDRESS,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
     METAPLEX_PROGRAM_ID,
-    NATIVE_MINT,
 } from '../constants'
 import { getEpochTransferFee } from '../math/transferFee'
 import type { DbcClientContext } from '../client'
 import { StateService } from './state'
 import { prepareSwapAccounts } from '../helpers/swap'
+import { getTemporaryWrappedSolAccount } from '../helpers/token'
 
 const WITHDRAW_MIGRATION_FEE_FLAG = { partner: 0, creator: 1 } as const
 
@@ -129,6 +121,8 @@ export type TransferHookTransfer = {
     source: Address
     destination: Address
     authority: Address
+    /** The wallet whose associated token account is `destination`, when this transaction may create it. */
+    recipient?: Address
 }
 
 export class DynamicBondingCurveProgram {
@@ -747,53 +741,20 @@ export class DynamicBondingCurveProgram {
                       },
                   ]),
         ])
-        const tokenBAccount = quoteIsSol
-            ? await createAddressWithSeed({
-                  baseAddress: claimer.address,
-                  seed: CLAIM_WSOL_SEED,
-                  programAddress: tokenQuoteProgram,
-              })
-            : quoteAta
         const postInstructions: Instruction[] = []
+        let tokenBAccount = quoteAta
         if (quoteIsSol) {
-            const accountSize = getTokenSize()
-            // createAccountWithSeed fails once anyone sends lamports to this
-            // address, so fund and allocate it separately
-            preInstructions.push(
-                getTransferSolInstruction({
-                    source: payer,
-                    destination: tokenBAccount,
-                    amount: await this.rpc
-                        .getMinimumBalanceForRentExemption(BigInt(accountSize))
-                        .send(),
-                }),
-                getAllocateWithSeedInstruction({
-                    newAccount: tokenBAccount,
-                    baseAccount: claimer,
-                    base: claimer.address,
-                    seed: CLAIM_WSOL_SEED,
-                    space: accountSize,
-                    programAddress: tokenQuoteProgram,
-                }),
-                getInitializeAccount3Instruction(
-                    {
-                        account: tokenBAccount,
-                        mint: NATIVE_MINT,
-                        owner: claimer.address,
-                    },
-                    { programAddress: tokenQuoteProgram }
-                )
-            )
-            postInstructions.push(
-                getCloseAccountInstruction(
-                    {
-                        account: tokenBAccount,
-                        destination: feeReceiver,
-                        owner: claimer,
-                    },
-                    { programAddress: tokenQuoteProgram }
-                )
-            )
+            const temporary = await getTemporaryWrappedSolAccount({
+                rpc: this.rpc,
+                payer,
+                owner: claimer,
+                seed: CLAIM_WSOL_SEED,
+                destination: feeReceiver,
+                tokenProgram: tokenQuoteProgram,
+            })
+            tokenBAccount = temporary.address
+            preInstructions.push(...temporary.openInstructions)
+            postInstructions.push(temporary.closeInstruction)
         }
         const programAccounts = await this.programAccounts()
         const accounts = {
@@ -823,6 +784,7 @@ export class DynamicBondingCurveProgram {
                               source: poolState.baseVault,
                               destination: tokenAAccount,
                               authority: programAccounts.poolAuthority,
+                              recipient: feeReceiver,
                           },
                       ]
                   )
@@ -864,6 +826,7 @@ export class DynamicBondingCurveProgram {
                     mint,
                     destination: transfer.destination,
                     owner: transfer.authority,
+                    recipient: transfer.recipient,
                     amount: 0n,
                 })
             slices.push({
