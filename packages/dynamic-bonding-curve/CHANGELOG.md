@@ -2,6 +2,13 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## [3.0.1] - 2026-12-26
+
+### Removed
+
+- Removed `typescript` from `peerDependencies`. Consumers do not need TypeScript to use the SDK.
+- The published package no longer includes source maps.
+
 ## [3.0.0] - 2026-12-15
 
 ### Added
