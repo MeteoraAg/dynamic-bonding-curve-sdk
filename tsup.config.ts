@@ -3,7 +3,7 @@ import type { Options } from 'tsup'
 const config: Options = {
     format: ['esm', 'cjs'],
     splitting: true,
-    sourcemap: true,
+    sourcemap: false,
     minify: false,
     clean: true,
     skipNodeModulesBundle: true,

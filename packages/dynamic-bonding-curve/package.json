@@ -1,6 +1,6 @@
 {
   "name": "@meteora-ag/dynamic-bonding-curve-sdk",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -49,7 +49,8 @@
       "types": "./dist/math.d.ts",
       "import": "./dist/math.js",
       "require": "./dist/math.cjs"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "devDependencies": {
     "@codama/nodes-from-anchor": "^1.5.6",
@@ -65,8 +66,7 @@
     "vitest": "^3.2.7"
   },
   "peerDependencies": {
-    "@solana/kit": "^8.6.0",
-    "typescript": "^5"
+    "@solana/kit": "^8.6.0"
   },
   "dependencies": {
     "@solana-program/system": "^0.16.0",
@@ -79,5 +79,8 @@
         "./dist/math.d.ts"
       ]
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
