@@ -21,3 +21,6 @@ scripts/
 
 # Localnet Validator
 **/test-ledger/
+
+# Rust
+target/
