@@ -4,11 +4,15 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 
 ## [3.0.1] - 2026-12-26
 
+### Changed
+
+- `publishConfig.access` is `public`, so a scoped publish does not need `--access public`.
+- The package exports `./package.json`.
+
 ### Removed
 
 - Removed `typescript` from `peerDependencies`. Consumers do not need TypeScript to use the SDK.
 - The published package no longer includes source maps.
-- `publishConfig.access` is `public`, so a scoped publish does not need `--access public`.
 
 ## [3.0.0] - 2026-12-15
 
