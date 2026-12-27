@@ -359,7 +359,7 @@ async function send(instructions: Instruction[], feePayer: TransactionSigner) {
 - On version 1 the limits and the priority fee are fields of the message, and compute budget instructions do nothing. The priority fee is a total in lamports, set with `setTransactionMessagePriorityFeeLamports`. On version 0 it is a price per compute unit, set with `setTransactionMessageComputeUnitPrice`.
 - A version 1 transaction holds up to 4,096 bytes and 64 accounts, and cannot use address lookup tables.
 - A wallet that does not support version 1 rejects the signing request. `getTransaction` returns a version 1 transaction only when `maxSupportedTransactionVersion` is `1`.
-- `withdrawLeftover` marks the config's leftover receiver as a signer when the withdrawal charges a transfer fee, without attaching a signer for it. Attach it with `addSignersToTransactionMessage` before signing.
+- `withdrawLeftover` marks the config's leftover receiver as a signer when the withdrawal charges a transfer fee. Pass its signer as `leftoverReceiver`, or attach it with `addSignersToTransactionMessage` before signing.
 
 ---
 
@@ -452,7 +452,7 @@ interface CreateConfigParams {
             binStep: number // u16 value representing the bin step in bps
             binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
-            decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
+            decayPeriod: number // Time after which the volatility reference resets to 0 (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
             variableFeeControl: number // Multiplier that determines how much volatility affects fees
             maxVolatilityAccumulator: number // Caps the maximum volatility that can be accumulated
@@ -464,9 +464,9 @@ interface CreateConfigParams {
     tokenType: number // 0: SPLToken, 1: Token2022
     tokenDecimal: number // The number of decimals for the token
     partnerLiquidityPercentage: number // The percentage of the LP that will be allocated to the partner in the graduated pool (0-100)
-    partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
+    partnerPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
-    creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
+    creatorPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the creator in the graduated pool (0-100)
     migrationQuoteThreshold: bigint // The quote threshold for migration
     sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
@@ -653,7 +653,7 @@ When creating a new configuration for a dynamic bonding curve, several validatio
 
 - New configs must use DAMM v2 (`MigrationOption.MET_DAMM_V2`). DAMM v1 migration is deprecated for new configs and new pools. Existing DAMM v1 pools can still migrate.
 - A quote mint that is not permissionless-supported needs an initialized DBC token badge. The SDK derives it with `deriveTokenBadgeAddress(quoteMint)` and throws when the mint has no initialized badge or when `tokenBadge` is a different address. `tokenBadge` is deprecated.
-- A quote mint with a zero transfer fee and a revoked transfer fee config authority is permissionless-supported. A fee is zero when its basis points are 0 or its maximum fee is 0. A non-zero transfer fee or a live transfer fee config authority is only accepted by `createConfig2`, and still needs a token badge when the mint is not otherwise permissionless-supported.
+- An SPL Token quote mint is permissionless-supported. A Token-2022 quote mint is too when its only extensions are the metadata pointer, token metadata and a transfer fee config with a zero fee and a revoked authority. A fee is zero when its basis points are 0 or its maximum fee is 0. A non-zero transfer fee or a live transfer fee config authority is only accepted by `createConfig2`, and always needs a token badge.
 - A Token-2022 config whose token update authority is `PartnerUpdateAuthority` or `PartnerUpdateAndMintAuthority` requires a non-default `feeClaimer`.
 - `createConfig` and `createConfigWithTransferHook` reject those quote mints. Use `createConfig2`.
 
@@ -839,7 +839,7 @@ type CreateConfigWithTransferHookParams = CreateConfigParams & {
 **Example**
 
 ```typescript
-// curveParams: the BuildCurveParams from the buildCurve example
+// curveParams: the BuildCurveParams from the buildCurve example, with tokenType set to TokenType.Token2022
 const curveConfig = buildCurve(curveParams)
 
 const { instructions } = await client.partner.createConfigWithTransferHook({
@@ -897,7 +897,7 @@ interface CreateConfigAndPoolParams {
             binStep: number // u16 value representing the bin step in bps
             binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
-            decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
+            decayPeriod: number // Time after which the volatility reference resets to 0 (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
             variableFeeControl: number // Multiplier that determines how much volatility affects fees
             maxVolatilityAccumulator: number // Caps the maximum volatility that can be accumulated
@@ -909,9 +909,9 @@ interface CreateConfigAndPoolParams {
     tokenType: number // 0: SPLToken, 1: Token2022
     tokenDecimal: number // The number of decimals for the token
     partnerLiquidityPercentage: number // The percentage of the LP that will be allocated to the partner in the graduated pool (0-100)
-    partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
+    partnerPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
-    creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
+    creatorPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the creator in the graduated pool (0-100)
     migrationQuoteThreshold: bigint // The quote threshold for migration
     sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
@@ -1131,7 +1131,7 @@ type CreateConfigAndPoolWithTransferHookParams =
 **Example**
 
 ```typescript
-// curveParams: the BuildCurveParams from the buildCurve example
+// curveParams: the BuildCurveParams from the buildCurve example, with tokenType set to TokenType.Token2022
 const curveConfig = buildCurve(curveParams)
 
 const { instructions } =
@@ -1199,7 +1199,7 @@ interface CreateConfigAndPoolWithFirstBuyParams {
             binStep: number // u16 value representing the bin step in bps
             binStepU128: bigint // u128 value for a more accurate bin step
             filterPeriod: number // Minimum time that must pass between fee updates
-            decayPeriod: number // Period after the volatility starts decaying (must be > filterPeriod)
+            decayPeriod: number // Time after which the volatility reference resets to 0 (must be > filterPeriod)
             reductionFactor: number // Controls how quickly volatility decys over time
             variableFeeControl: number // Multiplier that determines how much volatility affects fees
             maxVolatilityAccumulator: number // Caps the maximum volatility that can be accumulated
@@ -1211,9 +1211,9 @@ interface CreateConfigAndPoolWithFirstBuyParams {
     tokenType: number // 0: SPLToken, 1: Token2022
     tokenDecimal: number // The number of decimals for the token
     partnerLiquidityPercentage: number // The percentage of the LP that will be allocated to the partner in the graduated pool (0-100)
-    partnerPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the partner in the graduated pool (0-100)
+    partnerPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the partner in the graduated pool (0-100)
     creatorLiquidityPercentage: number // The percentage of the LP that will be allocated to the creator in the graduated pool (0-100)
-    creatorPermanentLockedLiquidityPercentage: number // The percentage of the locked LP that will be allocated to the creator in the graduated pool (0-100)
+    creatorPermanentLockedLiquidityPercentage: number // The percentage of the LP that will be permanently locked for the creator in the graduated pool (0-100)
     migrationQuoteThreshold: bigint // The quote threshold for migration
     sqrtStartPrice: bigint // The starting price of the pool
     lockedVesting: {
@@ -1286,7 +1286,7 @@ interface CreateConfigAndPoolWithFirstBuyParams {
         // Optional first buy param
         buyer: TransactionSigner // The buyer of the transaction
         receiver?: Address // Optional: The receiver of the transaction
-        buyAmount: bigint // The amount of tokens to buy
+        buyAmount: bigint // The quote token amount to spend
         minimumAmountOut: bigint // The minimum amount of tokens to receive
         referralTokenAccount: Address | null // The referral token account (optional)
     }
@@ -1465,7 +1465,7 @@ An object of instructions containing:
 ```typescript
 const amountIn = await prepareSwapAmountParam(1, NATIVE_MINT, rpc)
 
-// curveParams: the BuildCurveParams from the buildCurve example
+// curveParams: the BuildCurveParams from the buildCurve example, with tokenType set to TokenType.Token2022
 const curveConfig = buildCurve(curveParams)
 
 const { createConfigInstructions, createPoolWithFirstBuyInstructions } =
@@ -2111,7 +2111,7 @@ const { instructions } = await client.partner.createConfig({
     - `endingBaseFeeBps` must be strictly less than `migratedPoolFee.poolFeeBps`, which is the starting fee of the scheduler.
     - `priceMultiple` is required and must be greater than 1.
     - The SDK derives on-chain `sqrtPriceStepBps` from `priceMultiple` and `numberOfPeriod` as `floor((sqrt(priceMultiple) - 1) * 10_000 / numberOfPeriod)`. The program stores it as a u16, so it must be at most 65535: `priceMultiple: 1000` needs at least 5 periods.
-    - `poolFeeBps` must be greater than 0.
+    - `poolFeeBps` must be from 10 to 1000.
 - If `migratedPoolFee.collectFeeMode = MigratedCollectFeeMode.Compounding` (2), `compoundingFeeBps` must be `>= 0` and `<= 10_000`. `0` collects the trading fee in the quote token. Otherwise `compoundingFeeBps` must be `0`.
 - `MigrationOption.MET_DAMM` (DAMM V1) is rejected for new configs; the builder throws.
 
@@ -2235,7 +2235,7 @@ const { instructions } = await client.partner.createConfig({
 
 - If `dynamicFeeEnabled` is true, the dynamic fee will be enabled and capped at 20% of minimum base fee.
 - `lockedVesting.totalVestingDuration` and `lockedVesting.cliffDurationFromMigrationTime` are in seconds.
-- `feeSchedulerParam.totalDuration` is based on your `activationType`. Slot is 400ms, Timestamp is 1000ms.
+- `feeSchedulerParam.totalDuration` is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - See [buildCurve](#buildcurve) notes for details on migration fee option behavior and `marketCapFeeSchedulerParams` constraints.
 
 ---
@@ -2346,7 +2346,7 @@ const { instructions } = await client.partner.createConfig({
 
 - If `dynamicFeeEnabled` is true, the dynamic fee will be enabled and capped at 20% of minimum base fee.
 - `lockedVesting.totalVestingDuration` and `lockedVesting.cliffDurationFromMigrationTime` are in seconds.
-- `feeSchedulerParam.totalDuration` is based on your `activationType`. Slot is 400ms, Timestamp is 1000ms.
+- `feeSchedulerParam.totalDuration` is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - See [buildCurve](#buildcurve) notes for details on migration fee option behavior and `marketCapFeeSchedulerParams` constraints.
 
 ---
@@ -2461,7 +2461,7 @@ const { instructions } = await client.partner.createConfig({
     - The `midPrice` is the price at which the curve will be segmented into two parts between the start price and the migration price. A `midPrice` at or outside those two prices throws.
 - If `dynamicFeeEnabled` is true, the dynamic fee will be enabled and capped at 20% of minimum base fee.
 - `lockedVesting.totalVestingDuration` and `lockedVesting.cliffDurationFromMigrationTime` are in seconds.
-- `feeSchedulerParam.totalDuration` is based on your `activationType`. Slot is 400ms, Timestamp is 1000ms.
+- `feeSchedulerParam.totalDuration` is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - See [buildCurve](#buildcurve) notes for details on migration fee option behavior and `marketCapFeeSchedulerParams` constraints.
 
 ---
@@ -2587,7 +2587,7 @@ const { instructions } = await client.partner.createConfig({
     3. `liquidityWeights[i] > liquidityWeights[i+1]`: Higher liquidity at lower prices. Price moves less at lower prices and more at higher prices.
 - If `dynamicFeeEnabled` is true, the dynamic fee will be enabled and capped at 20% of minimum base fee.
 - `lockedVesting.totalVestingDuration` and `lockedVesting.cliffDurationFromMigrationTime` are in seconds.
-- `feeSchedulerParam.totalDuration` is based on your `activationType`. Slot is 400ms, Timestamp is 1000ms.
+- `feeSchedulerParam.totalDuration` is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - See [buildCurve](#buildcurve) notes for details on migration fee option behavior and `marketCapFeeSchedulerParams` constraints.
 
 ---
@@ -2727,7 +2727,7 @@ const { instructions } = await client.partner.createConfig({
     3. `liquidityWeights[i] > liquidityWeights[i+1]`: Higher liquidity at lower prices. Price moves less at lower prices and more at higher prices.
 - If `dynamicFeeEnabled` is true, the dynamic fee will be enabled and capped at 20% of minimum base fee.
 - `lockedVesting.totalVestingDuration` and `lockedVesting.cliffDurationFromMigrationTime` are in seconds.
-- `feeSchedulerParam.totalDuration` is based on your `activationType`. Slot is 400ms, Timestamp is 1000ms.
+- `feeSchedulerParam.totalDuration` is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - See [buildCurve](#buildcurve) notes for details on migration fee option behavior and `marketCapFeeSchedulerParams` constraints.
 
 ---
@@ -3228,7 +3228,7 @@ const curveConfig = buildCurve(curveParams)
 const quote = client.pool.getQuoteFromInputAmount({
     config: curveConfig,
     swapBaseForQuote: false, // quote -> base
-    amountIn: 10_000_000_000n,
+    amountIn: 100_000_000n,
     swapMode: SwapMode.ExactIn,
     slippageBps: 100,
 })
@@ -3331,7 +3331,7 @@ console.log('maximum input with slippage:', quote.maximumAmountIn?.toString())
 
 ### createLocker
 
-Creates a new locker account when migrating from Dynamic Bonding Curve to DAMM V1 or DAMM V2. This function is called when `lockedVestingParam` is enabled in the config key.
+Creates a new locker account when migrating from Dynamic Bonding Curve to DAMM V1 or DAMM V2. This function is called when `lockedVesting` is enabled in the config key.
 
 **Function**
 
@@ -3574,7 +3574,7 @@ const { instructions } = await client.migration.claimDammV1LpToken({
 
 **Notes**
 
-- This function is called when the `creatorLiquidityPercentage` or `partnerLiquiditypercentage` is > 0.
+- This function is called when the `creatorLiquidityPercentage` or `partnerLiquidityPercentage` is > 0.
 - `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
 
 ---
@@ -3770,7 +3770,7 @@ interface CreatePoolWithFirstBuyParams {
         // Optional first buy param
         buyer: TransactionSigner // The buyer of the transaction
         receiver?: Address // Optional: The receiver of the transaction
-        buyAmount: bigint // The amount of tokens to buy
+        buyAmount: bigint // The quote token amount to spend
         minimumAmountOut: bigint // The minimum amount of tokens to receive
         referralTokenAccount: Address | null // The referral token account (optional)
     }
@@ -3921,7 +3921,7 @@ interface CreatePoolWithPartnerAndCreatorFirstBuyParams {
         // Optional partner first buy param
         partner: TransactionSigner // The launchpad partner
         receiver: Address // The receiver of the transaction
-        buyAmount: bigint // The amount of tokens to buy
+        buyAmount: bigint // The quote token amount to spend
         minimumAmountOut: bigint // The minimum amount of tokens to receive
         referralTokenAccount: Address | null // The referral token account (optional)
     }
@@ -3929,7 +3929,7 @@ interface CreatePoolWithPartnerAndCreatorFirstBuyParams {
         // Optional creator first buy param
         creator: TransactionSigner // The pool creator
         receiver: Address // The receiver of the transaction
-        buyAmount: bigint // The amount of tokens to buy
+        buyAmount: bigint // The quote token amount to spend
         minimumAmountOut: bigint // The minimum amount of tokens to receive
         referralTokenAccount: Address | null // The referral token account (optional)
     }
@@ -4408,7 +4408,7 @@ const { instructions } = await client.creator.transferPoolCreator({
 
 **Notes**
 
-- The creator of the pool must be the signer of the transaction.
+- The creator of the pool must be the signer of the transaction. The transfer fails from the moment the curve completes until the pool has migrated.
 
 ---
 
@@ -4689,7 +4689,7 @@ baseMint: Address // The address of the base mint
 
 **Returns**
 
-- A `VirtualPool` object containing the pool's details, or null if not found.
+- The first matching pool as a `ProgramAccount<VirtualPool>`, with the address in `publicKey` and the `VirtualPool` in `account`, or null if not found.
 - Check return type of VirtualPool <a href="https://docs.meteora.ag/developer-guide/guides/dbc/typescript-sdk/sdk-functions#getpool">here</a>.
 
 **Example**
@@ -5880,8 +5880,8 @@ const baseFeeParams = getFeeSchedulerParams(
 
 **Notes**
 
-- The `totalDuration` is the total duration of the fee scheduler. It must be calculated based on your `activationType`. If you use `ActivationType.Slot`, the `totalDuration` is denominated in terms of 400ms (slot). If you use `ActivationType.Timestamp`, the `totalDuration` is denominated in terms of 1000ms (timestamp).
-- `startingBaseFeeBps` must always be greater than or equal to `endingBaseFeeBps`.
+- The `totalDuration` is the total duration of the fee scheduler. It is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
+- `startingBaseFeeBps` must always be greater than or equal to `endingBaseFeeBps`. When they are equal, `numberOfPeriod` and `totalDuration` must both be 0.
 - `totalDuration` must always be greater than or equal to `numberOfPeriod`.
 
 ---
@@ -5944,7 +5944,7 @@ const baseFeeParams = getRateLimiterParams(
 **Notes**
 
 - Deprecated for new configs and new pools. Existing rate-limiter pools can still be quoted and swapped.
-- The `maxLimiterDuration` is the max duration of the rate limiter. It must be calculated based on your `activationType`. If you use `ActivationType.Slot`, the `maxLimiterDuration` is denominated in terms of 400ms (slot). If you use `ActivationType.Timestamp`, the `maxLimiterDuration` is denominated in terms of 1000ms (timestamp).
+- The `maxLimiterDuration` is the max duration of the rate limiter. It is in the unit of your `activationType`: slots (about 200 ms each) for `ActivationType.Slot`, seconds for `ActivationType.Timestamp`.
 - `referenceAmount` must always be greater than 0. It is in quote token units and is converted to the smallest unit with `tokenQuoteDecimal`, so with `TokenDecimal.NINE` a `referenceAmount` of 1 is 1 SOL.
 - `baseFeeBps`, `feeIncrementBps` and `maxLimiterDuration` must always be greater than 0.
 - `maxLimiterDuration` is at most 108_000 slots or 43_200 seconds.
@@ -7425,7 +7425,7 @@ function getMaxOutAmountWithMinBaseFee(
 
 ### liveCurve
 
-The points of a stored curve up to the first zero point. `PoolConfig.curve` holds `MAX_CURVE_POINT` entries and the unused ones are zero; the program stops at the first of them.
+The points of a stored curve up to the first zero point. `PoolConfig.curve` holds 20 entries and the unused ones are zero; the program stops at the first of them.
 
 **Function**
 
