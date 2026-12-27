@@ -36,6 +36,8 @@ cargo build-sbf
 cargo test
 ```
 
+`idls/dynamic_bonding_curve.json` is a symbolic link. If Git checked it out as a text file, which it can do on Windows, replace it with a copy of the file it points to.
+
 ## Use It in Your Program
 
 1. Copy the instructions you need, and `packages/dynamic-bonding-curve/src/idl/dynamic-bonding-curve/idl.json` as `idls/dynamic_bonding_curve.json` next to your `Cargo.toml`. In this example that file is a link.
@@ -56,6 +58,7 @@ Keep these properties when you change the code:
 - The minimum fee on a first swap never applies through CPI. The swap pays the normal fee without an error.
 - An exact-in swap fails when the curve cannot take the whole input. Use partial fill mode to buy up to the end of the curve.
 - With wrapped SOL as the quote mint, your client has to wrap and unwrap SOL.
+- When the base mint takes a transfer fee, the leftover receiver has to sign `withdraw_leftover`. The IDL does not mark `leftover_receiver` as a signer, so your client has to.
 - `migration_damm_v2` needs a higher compute limit than the default.
 
 The [CPI guide](https://docs.meteora.ag/developer-guides/dbc/rust-integration/cpi) covers the accounts and errors in more detail. This program is an example and has not been audited.
