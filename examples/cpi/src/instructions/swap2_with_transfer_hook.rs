@@ -3,64 +3,55 @@ use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::dynamic_bonding_curve::{
     self,
-    accounts::{PoolConfig, VirtualPool},
+    accounts::{ConfigWithTransferHook, TransferHookPool},
     program::DynamicBondingCurve,
-    types::SwapParameters2,
+    types::{SwapParameters2, TransferHookAccountsInfo},
 };
 
-/// `swap_mode` of `swap2`: spend `amount_0` in full and receive at least `amount_1`.
-const EXACT_IN: u8 = 0;
-
-/// To buy the base token, pass the user's quote token account as the input. To sell it, pass the
-/// user's base token account as the input. DBC takes the direction from the input account's mint.
+/// DBC takes the direction from the mint of `input_token_account`: pass the quote token account
+/// there to buy the base token, and the base token account to sell it.
 #[derive(Accounts)]
-pub struct Swap<'info> {
-    pub user: Signer<'info>,
-
-    #[account(mut, token::authority = user)]
-    pub input_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
-
-    #[account(mut, token::authority = user)]
-    pub output_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
-
-    pub config: AccountLoader<'info, PoolConfig>,
-
-    #[account(mut)]
-    pub pool: AccountLoader<'info, VirtualPool>,
-
+pub struct Swap2WithTransferHook<'info> {
     /// CHECK: DBC checks the address.
     pub pool_authority: UncheckedAccount<'info>,
-
-    /// CHECK: DBC checks that it belongs to the pool.
+    pub config: AccountLoader<'info, ConfigWithTransferHook>,
     #[account(mut)]
-    pub base_vault: UncheckedAccount<'info>,
-
-    /// CHECK: DBC checks that it belongs to the pool.
+    pub pool: AccountLoader<'info, TransferHookPool>,
     #[account(mut)]
-    pub quote_vault: UncheckedAccount<'info>,
-
+    pub input_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut)]
+    pub output_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut)]
+    pub base_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut)]
+    pub quote_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut)]
     pub base_mint: Box<InterfaceAccount<'info, Mint>>,
     pub quote_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub payer: Signer<'info>,
     pub token_base_program: Interface<'info, TokenInterface>,
     pub token_quote_program: Interface<'info, TokenInterface>,
-
+    #[account(mut, dup)]
+    pub referral_token_account: Option<Box<InterfaceAccount<'info, TokenAccount>>>,
     /// CHECK: DBC checks the address.
     pub dbc_event_authority: UncheckedAccount<'info>,
     pub dbc_program: Program<'info, DynamicBondingCurve>,
 }
 
-pub fn swap<'info>(
-    ctx: Context<'info, Swap<'info>>,
-    amount_in: u64,
-    minimum_amount_out: u64,
+/// Remaining accounts: the instructions sysvar if the pool needs it, then the accounts of the
+/// base mint's transfer hook, counted by `transfer_hook_accounts_info`.
+pub fn swap2_with_transfer_hook<'info>(
+    ctx: Context<'info, Swap2WithTransferHook<'info>>,
+    params: SwapParameters2,
+    transfer_hook_accounts_info: TransferHookAccountsInfo,
 ) -> Result<u64> {
     let accounts = ctx.accounts;
     let balance_before = accounts.output_token_account.amount;
 
-    dynamic_bonding_curve::cpi::swap2(
+    dynamic_bonding_curve::cpi::swap2_with_transfer_hook(
         CpiContext::new(
             accounts.dbc_program.key(),
-            dynamic_bonding_curve::cpi::accounts::Swap2 {
+            dynamic_bonding_curve::cpi::accounts::Swap2WithTransferHook {
                 pool_authority: accounts.pool_authority.to_account_info(),
                 config: accounts.config.to_account_info(),
                 pool: accounts.pool.to_account_info(),
@@ -70,21 +61,20 @@ pub fn swap<'info>(
                 quote_vault: accounts.quote_vault.to_account_info(),
                 base_mint: accounts.base_mint.to_account_info(),
                 quote_mint: accounts.quote_mint.to_account_info(),
-                payer: accounts.user.to_account_info(),
+                payer: accounts.payer.to_account_info(),
                 token_base_program: accounts.token_base_program.to_account_info(),
                 token_quote_program: accounts.token_quote_program.to_account_info(),
-                referral_token_account: None,
+                referral_token_account: accounts
+                    .referral_token_account
+                    .as_ref()
+                    .map(|account| account.to_account_info()),
                 event_authority: accounts.dbc_event_authority.to_account_info(),
                 program: accounts.dbc_program.to_account_info(),
             },
         )
-        // Some pools need the instructions sysvar here.
         .with_remaining_accounts(ctx.remaining_accounts.to_vec()),
-        SwapParameters2 {
-            amount_0: amount_in,
-            amount_1: minimum_amount_out,
-            swap_mode: EXACT_IN,
-        },
+        params,
+        transfer_hook_accounts_info,
     )?;
 
     // The account still holds the balance from before the CPI.

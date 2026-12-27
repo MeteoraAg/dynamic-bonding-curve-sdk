@@ -1,64 +1,17 @@
 mod common;
 
-use anchor_lang::{
-    error::ErrorCode, prelude::*, solana_program::instruction::Instruction, InstructionData,
-};
+use anchor_lang::{error::ErrorCode, prelude::*};
 use common::*;
-use cpi_example::dynamic_bonding_curve::{
-    self,
-    client::{accounts, args},
-    error::DynamicBondingCurveError,
-    types::InitializePoolParameters,
-};
-use solana_keypair::Keypair;
+use cpi_example::dynamic_bonding_curve::{self, error::DynamicBondingCurveError};
 use solana_signer::Signer;
 
 const INSTRUCTIONS_SYSVAR: Pubkey = pubkey!("Sysvar1nstructions1111111111111111111111111");
 
-/// Creates a pool by calling DBC directly.
-fn create_pool(market: &mut Market) -> Pool {
-    let creator = market.funded_wallet(0);
-    let base_mint = Keypair::new();
-    let pool = market.pool(base_mint.pubkey());
-
-    let instruction = Instruction {
-        program_id: dynamic_bonding_curve::ID,
-        accounts: accounts::InitializeVirtualPoolWithSplToken {
-            config: market.config,
-            pool_authority: pool_authority(),
-            creator: creator.pubkey(),
-            base_mint: pool.base.mint,
-            quote_mint: market.quote.mint,
-            pool: pool.address,
-            base_vault: pool.base_vault,
-            quote_vault: pool.quote_vault,
-            mint_metadata: pool.metadata,
-            metadata_program: METADATA_PROGRAM,
-            payer: creator.pubkey(),
-            token_quote_program: market.quote.program,
-            token_program: pool.base.program,
-            system_program: System::id(),
-            event_authority: event_authority(),
-            program: dynamic_bonding_curve::ID,
-        }
-        .to_account_metas(None),
-        data: args::InitializeVirtualPoolWithSplToken {
-            params: InitializePoolParameters {
-                name: "Example".to_string(),
-                symbol: "EXAMPLE".to_string(),
-                uri: "https://example.com/token.json".to_string(),
-            },
-        }
-        .data(),
-    };
-    market.send(instruction, &[&creator, &base_mint]).unwrap();
-    pool
-}
-
 #[test]
 fn swaps_in_both_directions_and_returns_the_amount_received() {
-    let mut market = Market::new();
-    let pool = create_pool(&mut market);
+    let Launch {
+        mut market, pool, ..
+    } = Launch::new(config_parameters());
     let user = market.funded_wallet(100 * TOKENS);
     let (base, quote) = (pool.base, market.quote);
     market.create_token_account(&user.pubkey(), &base);
@@ -76,7 +29,7 @@ fn swaps_in_both_directions_and_returns_the_amount_received() {
             amount_in,
             minimum_amount_out,
         );
-        let metadata = market.send(swap, &[&user]).unwrap();
+        let metadata = market.ok(swap, &[&user]);
 
         let received = market.balance(&output, &user.pubkey()) - output_before;
         assert!(received >= minimum_amount_out);
@@ -89,9 +42,34 @@ fn swaps_in_both_directions_and_returns_the_amount_received() {
 }
 
 #[test]
+fn swap_pays_the_referral_account() {
+    let Launch {
+        mut market, pool, ..
+    } = Launch::new(config_parameters());
+    let user = market.funded_wallet(100 * TOKENS);
+    let referrer = market.funded_wallet(0).pubkey();
+    let (base, quote) = (pool.base, market.quote);
+    market.create_token_account(&user.pubkey(), &base);
+    let referral_token_account = market.create_token_account(&referrer, &base);
+
+    let mut accounts = market.swap_accounts(&pool, &user.pubkey(), (&quote, &base));
+    accounts.referral_token_account = Some(referral_token_account);
+    let swap = build(
+        accounts,
+        cpi_example::instruction::Swap2 {
+            params: exact_in(10 * TOKENS, 0),
+        },
+    );
+    market.ok(swap, &[&user]);
+
+    assert!(market.amount(&referral_token_account) > 0);
+}
+
+#[test]
 fn swap_fails_below_the_minimum_amount_out() {
-    let mut market = Market::new();
-    let pool = create_pool(&mut market);
+    let Launch {
+        mut market, pool, ..
+    } = Launch::new(config_parameters());
     let user = market.funded_wallet(100 * TOKENS);
     let (base, quote) = (pool.base, market.quote);
     market.create_token_account(&user.pubkey(), &base);
@@ -110,8 +88,9 @@ fn swap_fails_below_the_minimum_amount_out() {
 
 #[test]
 fn swap_rejects_another_program_in_place_of_dbc() {
-    let mut market = Market::new();
-    let pool = create_pool(&mut market);
+    let Launch {
+        mut market, pool, ..
+    } = Launch::new(config_parameters());
     let user = market.funded_wallet(100 * TOKENS);
     let (base, quote) = (pool.base, market.quote);
     market.create_token_account(&user.pubkey(), &base);
@@ -125,8 +104,9 @@ fn swap_rejects_another_program_in_place_of_dbc() {
 
 #[test]
 fn swap_passes_the_remaining_accounts_on() {
-    let mut market = Market::new();
-    let pool = create_pool(&mut market);
+    let Launch {
+        mut market, pool, ..
+    } = Launch::new(config_parameters());
     let user = market.funded_wallet(100 * TOKENS);
     let (base, quote) = (pool.base, market.quote);
     market.create_token_account(&user.pubkey(), &base);
@@ -143,5 +123,5 @@ fn swap_passes_the_remaining_accounts_on() {
     with_the_sysvar
         .accounts
         .push(AccountMeta::new_readonly(INSTRUCTIONS_SYSVAR, false));
-    market.send(with_the_sysvar, &[&user]).unwrap();
+    market.ok(with_the_sysvar, &[&user]);
 }

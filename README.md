@@ -26,7 +26,7 @@ Refer to the [README](./packages/dynamic-bonding-curve/README.md) for more infor
 
 ## CPI Example
 
-[`examples/cpi`](./examples/cpi) is an Anchor program that swaps, creates pools and claims creator fees on Dynamic Bonding Curve from its own instructions.
+[`examples/cpi`](./examples/cpi) is an Anchor program that calls each user-facing instruction of Dynamic Bonding Curve by CPI.
 
 ## License
 
