@@ -26,6 +26,21 @@ An [Anchor](https://www.anchor-lang.com) program with one instruction for each u
 
 Admin and operator instructions, the migration to DAMM v1 and older versions that have a newer one are left out.
 
+## Remaining Accounts
+
+The client passes these after the accounts of the instruction. The other instructions take none.
+
+| Instruction                                                                            | Remaining accounts                                                                                                                   |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_config2`, `create_config_with_transfer_hook`, `initialize_virtual_pool_with_*` | The token badge of the quote mint, if DBC needs one for it                                                                           |
+| `swap2`                                                                                | The instructions sysvar, for a buy while the pool's rate limiter is active                                                           |
+| `swap2_with_transfer_hook`                                                             | The same sysvar, then the transfer hook accounts of the base mint, and those once more when a referral fee is paid in the base token |
+| `claim_trading_fee2`, `claim_creator_trading_fee2`                                     | The transfer hook accounts of the base mint, for a transfer hook pool                                                                |
+| `transfer_pool_creator`                                                                | The migration metadata, for a pool that migrated to DAMM v1                                                                          |
+| `migration_damm_v2`                                                                    | The DAMM v2 config for the migration fee option of the pool's config                                                                 |
+
+`transfer_hook_accounts_info` tells DBC how many hook accounts there are. Describe them as a `TransferHookBase` slice, and the ones for the referral fee as a `TransferHookBaseReferral` slice.
+
 ## Build and Test
 
 You need Rust and the [Solana CLI](https://solana.com/docs/intro/installation).
@@ -41,7 +56,8 @@ cargo test
 ## Use It in Your Program
 
 1. Copy the instructions you need, and `packages/dynamic-bonding-curve/src/idl/dynamic-bonding-curve/idl.json` as `idls/dynamic_bonding_curve.json` next to your `Cargo.toml`. In this example that file is a link.
-2. Set your own program ID in `declare_id!`.
+2. Add [`declare_program!(dynamic_bonding_curve);`](https://www.anchor-lang.com/docs/features/declare-program) to your `lib.rs` and the dependencies of [`Cargo.toml`](./Cargo.toml) to yours. The instruction files import `crate::dynamic_bonding_curve`, the module it generates from the IDL.
+3. Set your own program ID in `declare_id!`.
 
 Keep these properties when you change the code:
 
@@ -53,7 +69,6 @@ Keep these properties when you change the code:
 ## What to Expect from DBC
 
 - The config sets the quote mint, fees and creator's share. If your users launch tokens, require your own config.
-- Remaining accounts carry the instructions sysvar that some swaps need, and the quote mint's token badge for configs and pools.
 - While the rate limiter of an older pool is active, a buy must be the only swap on the pool in its transaction, no earlier instruction of another program may include the pool account, and the transaction must call your program directly.
 - The minimum fee on a first swap never applies through CPI. The swap pays the normal fee without an error.
 - An exact-in swap fails when the curve cannot take the whole input. Use partial fill mode to buy up to the end of the curve.
