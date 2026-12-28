@@ -24,6 +24,10 @@ yarn add @meteora-ag/dynamic-bonding-curve-sdk
 
 Refer to the [README](./packages/dynamic-bonding-curve/README.md) for more information.
 
+## CPI Example
+
+[`examples/cpi`](./examples/cpi) is an Anchor program that calls each user-facing instruction of Dynamic Bonding Curve by CPI.
+
 ## License
 
 This SDK is released under the [MIT License](./LICENSE).
