@@ -651,7 +651,7 @@ When creating a new configuration for a dynamic bonding curve, several validatio
 
 **Migration and Token Type**
 
-- New configs must use DAMM v2 (`MigrationOption.MET_DAMM_V2`). DAMM v1 migration is deprecated for new configs and new pools. Existing DAMM v1 pools can still migrate.
+- New configs must use DAMM v2 (`MigrationOption.MET_DAMM_V2`). DAMM v1 migration is deprecated for new configs and new pools.
 - A quote mint that is not permissionless-supported needs an initialized DBC token badge. The SDK derives it with `deriveTokenBadgeAddress(quoteMint)` and throws when the mint has no initialized badge or when `tokenBadge` is a different address. `tokenBadge` is deprecated.
 - An SPL Token quote mint is permissionless-supported. A Token-2022 quote mint is too when its only extensions are the metadata pointer, token metadata and a transfer fee config with a zero fee and a revoked authority. A fee is zero when its basis points are 0 or its maximum fee is 0. A non-zero transfer fee or a live transfer fee config authority is only accepted by `createConfig2`, and always needs a token badge.
 - A Token-2022 config whose token update authority is `PartnerUpdateAuthority` or `PartnerUpdateAndMintAuthority` requires a non-default `feeClaimer`.
@@ -3412,7 +3412,7 @@ const { instructions } = await client.migration.withdrawLeftover({
 
 ### createDammV1MigrationMetadata
 
-Creates a new DAMM V1 migration metadata account.
+Deprecated: DAMM V1 no longer accepts new pools, so a pool can only migrate to DAMM V2. Creates a DAMM V1 migration metadata account.
 
 **Function**
 
@@ -3454,7 +3454,7 @@ const { instructions } = await client.migration.createDammV1MigrationMetadata({
 
 ### migrateToDammV1
 
-Migrates the Dynamic Bonding Curve pool to DAMM V1.
+Deprecated: use [migrateToDammV2](#migratetodammv2). DAMM V1 no longer accepts new pools, so this transaction fails.
 
 **Function**
 
@@ -3495,7 +3495,7 @@ const { instructions } = await client.migration.migrateToDammV1({
 
 ### lockDammV1LpToken
 
-Locks a DAMM V1 LP token for a partner or creator.
+Deprecated: DAMM V1 no longer locks LP tokens, so this transaction fails.
 
 **Function**
 

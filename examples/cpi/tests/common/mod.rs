@@ -121,7 +121,7 @@ impl Market {
             cpi_example::ID,
             format!("{example}/target/deploy/cpi_example.so"),
         )
-        .expect("run `cargo build-sbf` first");
+        .expect("run `cargo build-sbf --arch v3` first");
         for (program, file) in [
             (dynamic_bonding_curve::ID, "dynamic_bonding_curve"),
             (METADATA_PROGRAM, "metaplex"),
