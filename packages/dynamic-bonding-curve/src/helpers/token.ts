@@ -88,7 +88,8 @@ export async function getOrCreateATAs(
 
 /**
  * The owner's ATA for a mint, with an idempotent create instruction when the
- * account does not exist yet. Off-curve owners (PDAs) are allowed.
+ * account does not exist yet or the mint is wrapped SOL. Off-curve owners
+ * (PDAs) are allowed.
  */
 export async function getOrCreateATAInstruction(
     rpc: DbcRpc,

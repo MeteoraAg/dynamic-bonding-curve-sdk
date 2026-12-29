@@ -585,6 +585,16 @@ describe('transfer fee config validation', () => {
         ).toThrow('Invalid transfer fee parameters')
     })
 
+    test('rejects a fractional base fee', () => {
+        expect(() =>
+            validateTransferFeeParameters(
+                { ...transferFeeParameters, transferFeeBasisPoints: 250.5 },
+                TokenType.Token2022,
+                feeClaimer
+            )
+        ).toThrow('Invalid transfer fee parameters')
+    })
+
     test('rejects a base fee on an SPL mint', () => {
         expect(() =>
             validateTransferFeeParameters(

@@ -389,6 +389,7 @@ function validateLiquidityVestingInfo(
 
     if (
         !Number.isInteger(vestingInfo.bpsPerPeriod) ||
+        !Number.isInteger(vestingInfo.frequency) ||
         vestingInfo.vestingPercentage < 0 ||
         vestingInfo.vestingPercentage > 100
     ) {
@@ -581,6 +582,7 @@ export function validateTransferFeeParameters(
         throw new Error('Base transfer fee requires token type Token2022')
     }
     if (
+        !Number.isInteger(transferFeeBasisPoints) ||
         transferFeeBasisPoints < 0 ||
         transferFeeBasisPoints > MAX_BASE_TRANSFER_FEE_BPS ||
         ![
@@ -968,6 +970,16 @@ function findMigratedPoolBaseFeeModeError(
             migratedPoolMarketCapFeeSchedulerParams.reductionFactor <= 0n
         ) {
             return 'numberOfPeriod, sqrtPriceStepBps, schedulerExpirationDuration, and reductionFactor must all be greater than zero for a market cap scheduler base fee mode'
+        }
+        if (
+            !Number.isInteger(
+                migratedPoolMarketCapFeeSchedulerParams.sqrtPriceStepBps
+            ) ||
+            !Number.isInteger(
+                migratedPoolMarketCapFeeSchedulerParams.schedulerExpirationDuration
+            )
+        ) {
+            return 'sqrtPriceStepBps and schedulerExpirationDuration must be whole numbers'
         }
         if (
             migratedPoolMarketCapFeeSchedulerParams.sqrtPriceStepBps > U16_MAX

@@ -69,15 +69,16 @@ describe('validateConfigParameters', () => {
             partnerLiquidityVestingInfo,
         }
         expect(() => validateConfigParameters(withVesting)).not.toThrow()
-        expect(() =>
-            validateConfigParameters({
-                ...withVesting,
-                partnerLiquidityVestingInfo: {
-                    ...partnerLiquidityVestingInfo,
-                    bpsPerPeriod: 100.5,
-                },
-            })
-        ).toThrow('Invalid partner liquidity vesting info')
+        for (const fractional of [{ bpsPerPeriod: 100.5 }, { frequency: 10.5 }])
+            expect(() =>
+                validateConfigParameters({
+                    ...withVesting,
+                    partnerLiquidityVestingInfo: {
+                        ...partnerLiquidityVestingInfo,
+                        ...fractional,
+                    },
+                })
+            ).toThrow('Invalid partner liquidity vesting info')
         expect(() =>
             validateConfigParameters({
                 ...config,
@@ -202,8 +203,11 @@ describe('validateMigratedPoolFee', () => {
         ).toBe(false)
     })
 
-    test('a market cap scheduler needs a sqrtPriceStepBps that fits a u16', () => {
-        const withStep = (sqrtPriceStepBps: number) =>
+    test('a market cap scheduler needs a whole expiration and a whole sqrtPriceStepBps that fits a u16', () => {
+        const withScheduler = (
+            sqrtPriceStepBps: number,
+            schedulerExpirationDuration = 3600
+        ) =>
             validateMigratedPoolFee(
                 {
                     collectFeeMode: MigratedCollectFeeMode.QuoteToken,
@@ -215,13 +219,15 @@ describe('validateMigratedPoolFee', () => {
                 {
                     numberOfPeriod: 4,
                     sqrtPriceStepBps,
-                    schedulerExpirationDuration: 3600,
+                    schedulerExpirationDuration,
                     reductionFactor: 9_000_000n,
                 },
                 0,
                 DammV2BaseFeeMode.FeeMarketCapSchedulerLinear
             )
-        expect(withStep(65_535)).toBe(true)
-        expect(withStep(65_536)).toBe(false)
+        expect(withScheduler(65_535)).toBe(true)
+        expect(withScheduler(65_536)).toBe(false)
+        expect(withScheduler(100.5)).toBe(false)
+        expect(withScheduler(100, 3600.5)).toBe(false)
     })
 })
