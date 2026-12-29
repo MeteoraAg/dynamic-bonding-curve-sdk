@@ -55,6 +55,37 @@ describe('validateConfigParameters', () => {
         ).toThrow('Invalid leftover address')
     })
 
+    test('rejects fractional percentages and bps, which the encoder would cut to an integer', () => {
+        const partnerLiquidityVestingInfo = {
+            vestingPercentage: 20,
+            bpsPerPeriod: 100,
+            numberOfPeriods: 10,
+            cliffDurationFromMigrationTime: 0,
+            frequency: 10,
+        }
+        const withVesting = {
+            ...config,
+            partnerPermanentLockedLiquidityPercentage: 80,
+            partnerLiquidityVestingInfo,
+        }
+        expect(() => validateConfigParameters(withVesting)).not.toThrow()
+        expect(() =>
+            validateConfigParameters({
+                ...withVesting,
+                partnerLiquidityVestingInfo: {
+                    ...partnerLiquidityVestingInfo,
+                    bpsPerPeriod: 100.5,
+                },
+            })
+        ).toThrow('Invalid partner liquidity vesting info')
+        expect(() =>
+            validateConfigParameters({
+                ...config,
+                creatorTradingFeePercentage: 12.5,
+            })
+        ).toThrow('must be a whole number between 0 and 100')
+    })
+
     test('checks the curve shape before running curve math on it', () => {
         expect(() =>
             validateConfigParameters({ ...config, curve: [] })
@@ -80,6 +111,9 @@ describe('validateCompoundingFeeBps', () => {
         ).toBe(true)
         expect(
             validateCompoundingFeeBps(MigratedCollectFeeMode.Compounding, 10001)
+        ).toBe(false)
+        expect(
+            validateCompoundingFeeBps(MigratedCollectFeeMode.Compounding, 500.5)
         ).toBe(false)
     })
 
@@ -120,6 +154,16 @@ describe('validateMigratedPoolFee', () => {
             ).toBe(true)
         }
     )
+
+    test('a fractional poolFeeBps fails', () => {
+        expect(
+            validateMigratedPoolFee(
+                { ...compounding, poolFeeBps: 300.5 },
+                MigrationOption.MET_DAMM_V2,
+                MigrationFeeOption.Customizable
+            )
+        ).toBe(false)
+    })
 
     test('a non-compounding mode with a compounding fee fails', () => {
         expect(

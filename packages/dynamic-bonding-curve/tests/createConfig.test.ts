@@ -19,8 +19,13 @@ import {
     ActivationType,
     BaseFeeMode,
     buildCurve,
+    buildCurveWithCustomSqrtPrices,
+    buildCurveWithLiquidityWeights,
+    buildCurveWithMidPrice,
+    buildCurveWithTwoSegments,
     calculateLockedLiquidityBpsAtTime,
     CollectFeeMode,
+    createSqrtPrices,
     DammV2BaseFeeMode,
     DammV2DynamicFeeMode,
     deriveDbcPoolAddress,
@@ -166,6 +171,85 @@ describe('createConfig tests', { timeout: 60000 }, () => {
         )
         expect(configState!.migratedPoolBaseFeeMode).toBe(
             DammV2BaseFeeMode.FeeTimeSchedulerLinear
+        )
+    })
+
+    describe('a leftover of 0', () => {
+        const marketCaps = { initialMarketCap: 266.7, migrationMarketCap: 8446 }
+        const base = curveBaseParams({
+            token: {
+                tokenBaseDecimal: TokenDecimal.SEVEN,
+                tokenQuoteDecimal: TokenDecimal.SEVEN,
+                leftover: 0,
+            },
+        })
+        const prices = [266.7, 1000, 8446].map((cap) => cap / 1_000_000_000)
+
+        const builders: [string, () => ConfigParameters][] = [
+            [
+                'buildCurveWithTwoSegments',
+                () =>
+                    buildCurveWithTwoSegments({
+                        ...base,
+                        ...marketCaps,
+                        percentageSupplyOnMigration: 5,
+                    }),
+            ],
+            [
+                'buildCurveWithMidPrice',
+                () =>
+                    buildCurveWithMidPrice({
+                        ...base,
+                        ...marketCaps,
+                        midPrice: 0.0000006,
+                        percentageSupplyOnMigration: 5,
+                    }),
+            ],
+            [
+                'buildCurveWithLiquidityWeights',
+                () =>
+                    buildCurveWithLiquidityWeights({
+                        ...base,
+                        ...marketCaps,
+                        liquidityWeights: Array(16).fill(1),
+                    }),
+            ],
+            [
+                'buildCurveWithCustomSqrtPrices',
+                () =>
+                    buildCurveWithCustomSqrtPrices({
+                        ...base,
+                        sqrtPrices: createSqrtPrices(
+                            prices,
+                            TokenDecimal.SEVEN,
+                            TokenDecimal.SEVEN
+                        ),
+                    }),
+            ],
+        ]
+
+        test.each(builders)(
+            '%s builds a config the program accepts',
+            async (_name, build) => {
+                const quoteMint = await createMint(
+                    svm,
+                    partner,
+                    TokenDecimal.SEVEN
+                )
+                const config = await generateKeyPairSigner()
+                const { instructions } = await dbcClient.partner.createConfig({
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver,
+                    payer: partner,
+                    quoteMint,
+                    ...build(),
+                })
+                await sendTransaction(svm, instructions, partner)
+                expect(
+                    await dbcClient.state.getPoolConfig(config.address)
+                ).not.toBeNull()
+            }
         )
     })
 

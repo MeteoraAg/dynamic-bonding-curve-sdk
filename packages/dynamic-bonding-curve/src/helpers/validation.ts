@@ -388,6 +388,7 @@ function validateLiquidityVestingInfo(
     }
 
     if (
+        !Number.isInteger(vestingInfo.bpsPerPeriod) ||
         vestingInfo.vestingPercentage < 0 ||
         vestingInfo.vestingPercentage > 100
     ) {
@@ -465,7 +466,11 @@ export function validateCompoundingFeeBps(
     compoundingFeeBps: number
 ): boolean {
     if (collectFeeMode === MigratedCollectFeeMode.Compounding) {
-        return compoundingFeeBps >= 0 && compoundingFeeBps <= MAX_BASIS_POINT
+        return (
+            Number.isInteger(compoundingFeeBps) &&
+            compoundingFeeBps >= 0 &&
+            compoundingFeeBps <= MAX_BASIS_POINT
+        )
     }
     return compoundingFeeBps === 0
 }
@@ -509,6 +514,7 @@ export function validateMigratedPoolFee(
     }
 
     if (
+        !Number.isInteger(migratedPoolFee.poolFeeBps) ||
         migratedPoolFee.poolFeeBps < MIN_MIGRATED_POOL_FEE_BPS ||
         migratedPoolFee.poolFeeBps > MAX_MIGRATED_POOL_FEE_BPS
     ) {
@@ -726,11 +732,12 @@ export function validateConfigParameters(
     validateMigrationFee(configParam.migrationFee)
 
     if (
+        !Number.isInteger(configParam.creatorTradingFeePercentage) ||
         configParam.creatorTradingFeePercentage < 0 ||
         configParam.creatorTradingFeePercentage > 100
     ) {
         throw new Error(
-            'Creator trading fee percentage must be between 0 and 100'
+            'Creator trading fee percentage must be a whole number between 0 and 100'
         )
     }
 

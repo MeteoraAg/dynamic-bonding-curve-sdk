@@ -1,4 +1,5 @@
 import {
+    AccountRole,
     fetchEncodedAccount,
     unwrapOption,
     type Account,
@@ -11,6 +12,7 @@ import { SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system'
 import {
     decodeMint,
     fetchMaybeMint,
+    findExtraAccountMetaListPda,
     resolveExtraAccountMetasForExecute,
     TOKEN_2022_PROGRAM_ADDRESS,
     TOKEN_PROGRAM_ADDRESS,
@@ -815,20 +817,38 @@ export class DynamicBondingCurveProgram {
             return { info: { slices: [] }, accounts: [] }
         }
 
+        const [extraAccountMetaList] = await findExtraAccountMetaListPda(
+            { mint },
+            { programAddress: transferHook.programId }
+        )
+        const listAccount = await fetchEncodedAccount(
+            this.rpc,
+            extraAccountMetaList
+        )
+        // A list address that holds lamports and no data is not a list yet.
+        const hasList = listAccount.exists && listAccount.data.length > 0
+
         const slices: TransferHookAccountsInfo['slices'] = []
         const accounts: AccountMeta[] = []
         for (const transfer of transfers) {
-            const transferHookAccounts =
-                await resolveExtraAccountMetasForExecute({
-                    rpc: this.rpc,
-                    transferHookProgramAddress: transferHook.programId,
-                    source: transfer.source,
-                    mint,
-                    destination: transfer.destination,
-                    owner: transfer.authority,
-                    recipient: transfer.recipient,
-                    amount: 0n,
-                })
+            // A hook without a list still needs its own program for the transfer.
+            const transferHookAccounts = hasList
+                ? await resolveExtraAccountMetasForExecute({
+                      rpc: this.rpc,
+                      transferHookProgramAddress: transferHook.programId,
+                      source: transfer.source,
+                      mint,
+                      destination: transfer.destination,
+                      owner: transfer.authority,
+                      recipient: transfer.recipient,
+                      amount: 0n,
+                  })
+                : [
+                      {
+                          address: transferHook.programId,
+                          role: AccountRole.READONLY,
+                      },
+                  ]
             slices.push({
                 accountsType: transfer.accountsType,
                 length: transferHookAccounts.length,
