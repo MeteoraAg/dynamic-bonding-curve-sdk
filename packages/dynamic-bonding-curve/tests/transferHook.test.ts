@@ -270,7 +270,7 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
 
     test.each([
         ['does not exist', false],
-        ['only holds lamports', true],
+        ['is not initialized', true],
     ])(
         'swaps and claims with a hook whose extra account list %s',
         async (_, fundList) => {

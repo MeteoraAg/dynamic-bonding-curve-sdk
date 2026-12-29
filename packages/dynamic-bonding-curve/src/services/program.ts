@@ -825,7 +825,7 @@ export class DynamicBondingCurveProgram {
             this.rpc,
             extraAccountMetaList
         )
-        // A list address that holds lamports and no data is not a list yet.
+        // The resolver throws for a list that is not initialized.
         const hasList = listAccount.exists && listAccount.data.length > 0
 
         const slices: TransferHookAccountsInfo['slices'] = []
