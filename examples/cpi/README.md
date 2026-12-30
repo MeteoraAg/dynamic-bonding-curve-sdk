@@ -1,6 +1,6 @@
 # Dynamic Bonding Curve CPI Example
 
-An [Anchor](https://www.anchor-lang.com) program with one instruction for each user-facing instruction of Dynamic Bonding Curve (DBC). Each has the same name and arguments, and the user's wallet signs. `declare_program!` generates the CPI code from the SDK's IDL, and the tests run against the DBC binary in [`tests/fixtures`](../../packages/dynamic-bonding-curve/tests/fixtures).
+An [Anchor](https://www.anchor-lang.com) program with one instruction for each user-facing instruction of Dynamic Bonding Curve (DBC). Each has the same name and arguments, and the user's wallet signs. `declare_program!` generates the CPI code from the SDK's IDL, and the tests run against the DBC binary in [`tests/fixtures`](../../tests/fixtures).
 
 | Area                      | Instruction                                                                                                                          | What it does                                            |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
@@ -55,7 +55,7 @@ cargo test
 
 ## Use It in Your Program
 
-1. Copy the instructions you need, and `packages/dynamic-bonding-curve/src/idl/dynamic-bonding-curve/idl.json` as `idls/dynamic_bonding_curve.json` next to your `Cargo.toml`. In this example that file is a link.
+1. Copy the instructions you need, and `src/idl/dynamic-bonding-curve/idl.json` as `idls/dynamic_bonding_curve.json` next to your `Cargo.toml`. In this example that file is a link.
 2. Add [`declare_program!(dynamic_bonding_curve);`](https://www.anchor-lang.com/docs/features/declare-program) to your `lib.rs` and the dependencies of [`Cargo.toml`](./Cargo.toml) to yours. The instruction files import `crate::dynamic_bonding_curve`, the module it generates from the IDL.
 3. Set your own program ID in `declare_id!`.
 

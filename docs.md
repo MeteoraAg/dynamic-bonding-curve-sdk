@@ -3488,7 +3488,7 @@ const { instructions } = await client.migration.migrateToDammV1({
 
 **Notes**
 
-- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/README.md).
 - The migration uses more compute units than the default limit allows, and the builder does not set one. Set a limit of 500,000 on the transaction message with `setTransactionMessageComputeUnitLimit`, or send with the version 1 helper of [Sending a Transaction](#sending-a-transaction), which takes the limit from a simulation.
 
 ---
@@ -3532,7 +3532,7 @@ const { instructions } = await client.migration.lockDammV1LpToken({
 **Notes**
 
 - This function is called when the `creatorPermanentLockedLiquidityPercentage` or `partnerPermanentLockedLiquidityPercentage` is > 0.
-- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/README.md).
 
 ---
 
@@ -3575,7 +3575,7 @@ const { instructions } = await client.migration.claimDammV1LpToken({
 **Notes**
 
 - This function is called when the `creatorLiquidityPercentage` or `partnerLiquidityPercentage` is > 0.
-- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- `dammConfig` defaults to `DAMM_V1_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. DAMM v1 has no config for `MigrationFeeOption.Customizable`, so the call throws unless you pass `dammConfig`. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/README.md).
 
 ---
 
@@ -3628,7 +3628,7 @@ await send(instructions, payer)
 
 - The SDK does not check the quote mint's transfer fee; the program does. It rejects a version 0 config when the quote mint's current transfer fee is non-zero. Any other version with `transferFeeFlag` 1, or a quote mint that has a transfer fee or a live transfer fee config authority, must use a constant token supply, no locked vesting, `MigrationFeeOption.Customizable`, and `MigratedCollectFeeMode.Compounding`.
 - On that path, `getTransferFeeMigrationPositionSplit` returns the second position's numerator and liquidity.
-- `dammConfig` defaults to `DAMM_V2_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/packages/dynamic-bonding-curve/README.md).
+- `dammConfig` defaults to `DAMM_V2_MIGRATION_FEE_ADDRESS[migrationFeeOption]` for the pool's config. The addresses are in the [README.md](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/blob/main/README.md).
 - The migration uses more compute units than the default limit allows, and the builder does not set one. Set a limit of 600,000 on the transaction message with `setTransactionMessageComputeUnitLimit`, or send with the version 1 helper of [Sending a Transaction](#sending-a-transaction), which takes the limit from a simulation.
 
 ---

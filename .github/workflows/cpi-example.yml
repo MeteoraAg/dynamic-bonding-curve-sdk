@@ -6,23 +6,23 @@ on:
     paths:
       - ".github/workflows/cpi-example.yml"
       - "examples/cpi/**"
-      - "packages/dynamic-bonding-curve/src/idl/dynamic-bonding-curve/idl.json"
-      - "packages/dynamic-bonding-curve/tests/fixtures/dynamic_bonding_curve.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/metaplex.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/cp_amm.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/locker.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/transfer_hook_counter.so"
+      - "src/idl/dynamic-bonding-curve/idl.json"
+      - "tests/fixtures/dynamic_bonding_curve.so"
+      - "tests/fixtures/metaplex.so"
+      - "tests/fixtures/cp_amm.so"
+      - "tests/fixtures/locker.so"
+      - "tests/fixtures/transfer_hook_counter.so"
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/cpi-example.yml"
       - "examples/cpi/**"
-      - "packages/dynamic-bonding-curve/src/idl/dynamic-bonding-curve/idl.json"
-      - "packages/dynamic-bonding-curve/tests/fixtures/dynamic_bonding_curve.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/metaplex.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/cp_amm.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/locker.so"
-      - "packages/dynamic-bonding-curve/tests/fixtures/transfer_hook_counter.so"
+      - "src/idl/dynamic-bonding-curve/idl.json"
+      - "tests/fixtures/dynamic_bonding_curve.so"
+      - "tests/fixtures/metaplex.so"
+      - "tests/fixtures/cp_amm.so"
+      - "tests/fixtures/locker.so"
+      - "tests/fixtures/transfer_hook_counter.so"
 
 permissions:
   contents: read
