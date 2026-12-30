@@ -64,6 +64,42 @@ The generic flow of how Dynamic Bonding Curve works is as follows:
 1. `createLocker` (if the token has locked vesting)
 2. `migrateToDammV2`
 
+## Rust
+
+`dynamic-bonding-curve-commons` in [commons/](./commons) is for Rust integrators such as aggregators. It is not on crates.io; depend on it from git:
+
+```toml
+[dependencies]
+dynamic-bonding-curve-commons = { git = "https://github.com/MeteoraAg/dynamic-bonding-curve-sdk" }
+```
+
+It needs Anchor 1.2.1 or later and builds against the Solana 3 crates by default. Anchor does not compile with its `solana-v3` and `solana-v4` features both on, so a crate on `solana-v4` turns the default off:
+
+```toml
+[dependencies]
+dynamic-bonding-curve-commons = { git = "https://github.com/MeteoraAg/dynamic-bonding-curve-sdk", default-features = false, features = ["solana-v4"] }
+```
+
+It provides the `declare_program!(dynamic_bonding_curve)` types and instruction structs, PDAs and constants, `quote_exact_in`, `quote_partial_fill` and `quote_exact_out`, and Token-2022 transfer-fee and transfer-hook helpers.
+
+```rust
+use dynamic_bonding_curve_commons::{anchor_lang::AccountDeserialize, *};
+
+let pool = VirtualPool::try_deserialize(&mut pool_account_data.as_slice())?;
+let config = PoolConfig::try_deserialize(&mut config_account_data.as_slice())?;
+let quote = quote_exact_in(QuoteExactInParams {
+    pool: &pool.pool_state,
+    config: &config,
+    input_amount,
+    swap_base_for_quote,
+    has_referral: false,
+    eligible_for_first_swap_with_min_fee: false,
+    clock: &clock,
+    input_mint_data: &input_mint_account_data,
+    output_mint_data: &output_mint_account_data,
+})?;
+```
+
 ## CPI Example
 
 [`examples/cpi`](./examples/cpi) is an Anchor program that calls each user-facing instruction of Dynamic Bonding Curve by CPI.
