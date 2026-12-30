@@ -1,4 +1,4 @@
-// Error text of the program's `PoolError` variants (programs/dynamic-bonding-curve/src/error.rs).
+// Error text of the program's `PoolError` variants.
 // The SDK throws these messages where it reproduces a program check.
 export const ProgramError = {
     MathOverflow: 'Math operation overflow',
