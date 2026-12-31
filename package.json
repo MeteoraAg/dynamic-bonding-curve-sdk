@@ -1,26 +1,93 @@
 {
-  "name": "ts-sdk",
-  "devDependencies": {
-    "prettier": "^3.5.3",
-    "tsup": "^8.4.0",
-    "typescript": "5.8.2"
+  "name": "@meteora-ag/dynamic-bonding-curve-sdk",
+  "version": "3.0.2",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "author": "Dann Wee <dann@raccoons.dev>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MeteoraAg/dynamic-bonding-curve-sdk.git"
   },
-  "engines": {
-    "node": ">=20.18.0"
+  "homepage": "https://github.com/MeteoraAg/dynamic-bonding-curve-sdk#readme",
+  "bugs": {
+    "url": "https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/issues"
   },
+  "keywords": [
+    "meteora-ag",
+    "dynamic-bonding-curve",
+    "damm-v1",
+    "damm-v2",
+    "dynamic-vaults"
+  ],
+  "files": [
+    "dist",
+    "docs.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "description": "A TypeScript SDK for interacting with the Dynamic Bonding Curve on Meteora.",
+  "license": "MIT",
+  "type": "module",
   "packageManager": "pnpm@11.3.0",
-  "private": true,
   "scripts": {
-    "build": "pnpm -r run build",
-    "dev": "pnpm -r run dev",
-    "lint": "pnpm -r run lint",
-    "link": "pnpm -r run link",
+    "build": "rm -rf dist && tsup --entry.index src/index.ts --entry.math src/math/index.ts",
+    "clean": "rm -rf node_modules dist",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,md}\"",
-    "check-types": "pnpm -r run check-types",
-    "test": "pnpm -r run test"
+    "generate": "node codama.mjs"
   },
-  "workspaces": [
-    "packages/*"
-  ]
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./math": {
+      "types": "./dist/math.d.ts",
+      "import": "./dist/math.js",
+      "require": "./dist/math.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "@codama/nodes-from-anchor": "^1.5.6",
+    "@codama/renderers-js": "^2.9.1",
+    "@eslint/js": "^9.23.0",
+    "@solana/kit": "^8.6.0",
+    "@types/node": "^25.0.3",
+    "codama": "^1.11.0",
+    "eslint": "^9.24.0",
+    "eslint-config-prettier": "^10.1.1",
+    "eslint-plugin-only-warn": "^1.1.0",
+    "litesvm": "1.6.1",
+    "prettier": "^3.5.3",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "5.8.2",
+    "typescript-eslint": "^8.29.0",
+    "vitest": "^3.2.7"
+  },
+  "peerDependencies": {
+    "@solana/kit": "^8.6.0"
+  },
+  "dependencies": {
+    "@solana-program/system": "^0.16.0",
+    "@solana-program/token-2022": "^0.20.2",
+    "decimal.js": "^10.5.0"
+  },
+  "typesVersions": {
+    "*": {
+      "math": [
+        "./dist/math.d.ts"
+      ]
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

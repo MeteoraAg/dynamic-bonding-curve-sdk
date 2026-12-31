@@ -116,7 +116,7 @@ impl Market {
         svm.set_sysvar(&clock);
 
         let example = env!("CARGO_MANIFEST_DIR");
-        let fixtures = format!("{example}/../../packages/dynamic-bonding-curve/tests/fixtures");
+        let fixtures = format!("{example}/../../tests/fixtures");
         svm.add_program_from_file(
             cpi_example::ID,
             format!("{example}/target/deploy/cpi_example.so"),

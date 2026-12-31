@@ -2,8 +2,5 @@
 # usually caught and unpublished within days
 minimumReleaseAge: 10080
 
-packages:
-  - 'packages/*'
-
 allowBuilds:
   esbuild: true

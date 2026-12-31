@@ -30,13 +30,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Format check
-        run: pnpm -w run format:check
+        run: pnpm format:check
 
       - name: ESLint
-        run: pnpm -w run lint
+        run: pnpm lint
 
       - name: Generated client matches the IDL
-        run: pnpm --filter @meteora-ag/dynamic-bonding-curve-sdk generate && git add --intent-to-add packages/dynamic-bonding-curve/src/generated && git diff --exit-code --stat HEAD -- packages/dynamic-bonding-curve/src/generated
+        run: pnpm generate && git add --intent-to-add src/generated && git diff --exit-code --stat HEAD -- src/generated
 
   typecheck:
     name: Type Check
@@ -58,7 +58,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Type check
-        run: pnpm -w run check-types
+        run: pnpm check-types
 
   build:
     name: Build
@@ -106,7 +106,7 @@ jobs:
         run: pnpm build
 
       - name: Run tests
-        run: pnpm --filter @meteora-ag/dynamic-bonding-curve-sdk test
+        run: pnpm test
 
   # advisories of the published dependencies, ignored ones are in pnpm-workspace.yaml
   audit:

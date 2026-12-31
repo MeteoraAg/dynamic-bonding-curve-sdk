@@ -8,4 +8,4 @@ build
 test-ledger
 
 # Codama output
-packages/dynamic-bonding-curve/src/generated
+src/generated

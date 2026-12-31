@@ -4,6 +4,10 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 
 ## [3.0.2] - 2026-12-29
 
+### Changed
+
+- The repository now holds only this package, at its root, so the links in `package.json` changed.
+
 ### Fixed
 
 - `buildCurveWithTwoSegments`, `buildCurveWithMidPrice`, `buildCurveWithLiquidityWeights` and `buildCurveWithCustomSqrtPrices` accept a `leftover` of 0. They threw `leftover is too small to cover the migration base rounding` for most inputs. The curve now gives up the base that the rounding needs, usually less than one token. A `leftover` that was only set to avoid the error can go back to 0.
