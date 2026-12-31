@@ -29,6 +29,7 @@ import { DEFAULT_ADDRESS, NATIVE_MINT, NATIVE_MINT_2022 } from '../constants'
 import { getTransferFeeConfig, isZeroTransferFee } from '../math/transferFee'
 import { type PoolConfig, type QuoteTransferFees, TokenType } from '../types'
 import type { DbcRpc } from './chain'
+import { isNativeSol } from './utils'
 
 export async function findAssociatedTokenAccount(
     mint: Address,
@@ -45,6 +46,8 @@ export async function findAssociatedTokenAccount(
 
 /**
  * ATAs for several (mint, owner) pairs and the create instructions for the missing ones.
+ * A wrapped SOL account always gets one: the unwrap closes it, and a later
+ * instruction in the same transaction has to find it open.
  * Off-curve owners (PDAs) are allowed.
  */
 export async function getOrCreateATAs(
@@ -63,7 +66,11 @@ export async function getOrCreateATAs(
         addresses,
         instructions: accounts.flatMap(({ mint, owner, tokenProgram }, i) => {
             const account = existing[i]
-            if (account.exists && account.programAddress === tokenProgram) {
+            if (
+                account.exists &&
+                account.programAddress === tokenProgram &&
+                !isNativeSol(mint)
+            ) {
                 return []
             }
             return [
@@ -81,7 +88,8 @@ export async function getOrCreateATAs(
 
 /**
  * The owner's ATA for a mint, with an idempotent create instruction when the
- * account does not exist yet. Off-curve owners (PDAs) are allowed.
+ * account does not exist yet or the mint is wrapped SOL. Off-curve owners
+ * (PDAs) are allowed.
  */
 export async function getOrCreateATAInstruction(
     rpc: DbcRpc,

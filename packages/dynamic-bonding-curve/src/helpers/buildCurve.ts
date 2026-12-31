@@ -179,30 +179,32 @@ function toConfigParameters(
     }
 }
 
-// The program reserves the migration base at its own migration price; the
-// base it needs beyond the builder's estimate must fit in the leftover
-// (process_create_config.rs: minimum supply <= pre_migration_token_supply).
-function finishCurve(
+// The program rounds the migration base up at its own migration price, so a curve
+// can need more base than the builder estimated. What the leftover does not cover
+// comes out of the curve. The reserve at least doubles, so the loop ends.
+function fitCurveToSupply(
     params: BuildCurveBaseParams,
     inputs: CurveInputs,
-    result: CurveResult
+    buildResult: (reservedBase: bigint) => CurveResult
 ): ConfigParameters {
-    const totalDynamicSupply = getTotalSupplyFromCurve(
-        result.migrationQuoteThreshold,
-        result.sqrtStartPrice,
-        result.curve,
-        inputs.lockedVestingParams,
-        params.migration.migrationOption,
-        inputs.totalLeftover,
-        params.migration.migrationFee.feePercentage,
-        inputs.migratedPoolFeeResult.migratedPoolFee.collectFeeMode
-    )
-    if (totalDynamicSupply - inputs.totalSupply > inputs.totalLeftover) {
-        throw new Error(
-            'leftover is too small to cover the migration base rounding'
+    let reservedBase = 0n
+    for (;;) {
+        const result = buildResult(reservedBase)
+        const requiredSupply = getTotalSupplyFromCurve(
+            result.migrationQuoteThreshold,
+            result.sqrtStartPrice,
+            result.curve,
+            inputs.lockedVestingParams,
+            params.migration.migrationOption,
+            0n,
+            params.migration.migrationFee.feePercentage,
+            inputs.migratedPoolFeeResult.migratedPoolFee.collectFeeMode
         )
+        if (requiredSupply <= inputs.totalSupply) {
+            return toConfigParameters(params, inputs, result)
+        }
+        reservedBase = reservedBase * 2n + requiredSupply - inputs.totalSupply
     }
-    return toConfigParameters(params, inputs, result)
 }
 
 function assertPositiveSwapAmount(swapAmount: bigint): void {
@@ -426,27 +428,28 @@ export function buildCurveWithTwoSegments(
         p1.mul(p2).sqrt(),
     ].map((price) => fromDecimalToBigInt(price))
 
-    const twoCurve = midSqrtPrices
-        .map((midSqrtPrice) =>
-            getTwoCurve(
-                migrateSqrtPrice,
-                midSqrtPrice,
-                initialSqrtPrice,
-                swapAmount,
-                migrationQuoteThresholdInLamport
+    return fitCurveToSupply(params, inputs, (reservedBase) => {
+        const twoCurve = midSqrtPrices
+            .map((midSqrtPrice) =>
+                getTwoCurve(
+                    migrateSqrtPrice,
+                    midSqrtPrice,
+                    initialSqrtPrice,
+                    swapAmount - reservedBase,
+                    migrationQuoteThresholdInLamport
+                )
             )
-        )
-        .find((result) => result.isOk)
-    if (!twoCurve) {
-        throw new Error(
-            'no mid price gives a two-segment curve with positive liquidity'
-        )
-    }
-
-    return finishCurve(params, inputs, {
-        migrationQuoteThreshold: migrationQuoteThresholdInLamport,
-        sqrtStartPrice: twoCurve.sqrtStartPrice,
-        curve: twoCurve.curve,
+            .find((result) => result.isOk)
+        if (!twoCurve) {
+            throw new Error(
+                'no mid price gives a two-segment curve with positive liquidity'
+            )
+        }
+        return {
+            migrationQuoteThreshold: migrationQuoteThresholdInLamport,
+            sqrtStartPrice: twoCurve.sqrtStartPrice,
+            curve: twoCurve.curve,
+        }
     })
 }
 
@@ -488,37 +491,39 @@ export function buildCurveWithMidPrice(
             'midPrice must be between the initial and migration prices'
         )
     }
-    const result = getTwoCurve(
-        migrateSqrtPrice,
-        midSqrtPrice,
-        initialSqrtPrice,
-        swapAmount,
-        migrationQuoteThresholdInLamport
-    )
-    if (!result.isOk) {
-        throw new Error(
-            'midPrice does not give a two-segment curve with positive liquidity'
+    return fitCurveToSupply(params, inputs, (reservedBase) => {
+        const result = getTwoCurve(
+            migrateSqrtPrice,
+            midSqrtPrice,
+            initialSqrtPrice,
+            swapAmount - reservedBase,
+            migrationQuoteThresholdInLamport
         )
-    }
-
-    return finishCurve(params, inputs, {
-        migrationQuoteThreshold: migrationQuoteThresholdInLamport,
-        sqrtStartPrice: result.sqrtStartPrice,
-        curve: result.curve,
+        if (!result.isOk) {
+            throw new Error(
+                'midPrice does not give a two-segment curve with positive liquidity'
+            )
+        }
+        return {
+            migrationQuoteThreshold: migrationQuoteThresholdInLamport,
+            sqrtStartPrice: result.sqrtStartPrice,
+            curve: result.curve,
+        }
     })
 }
 
 /**
  * Size the liquidity of each segment between consecutive sqrt prices by its
  * weight so the swap base plus the migration base equals the supply left after
- * vesting and leftover, then derive the migration quote threshold the curve
- * reaches at the last price.
+ * vesting, leftover and reservedBase, then derive the migration quote threshold
+ * the curve reaches at the last price.
  */
 function segmentedCurve(
     params: BuildCurveBaseParams,
     inputs: CurveInputs,
     sqrtPrices: bigint[],
-    liquidityWeights: number[]
+    liquidityWeights: number[],
+    reservedBase: bigint
 ): CurveResult {
     const { migrationOption, migrationFee } = params.migration
     const migratedCollectFeeMode =
@@ -527,7 +532,10 @@ function segmentedCurve(
     const pMax = sqrtPrices[sqrtPrices.length - 1]
 
     const totalSwapAndMigrationAmount =
-        inputs.totalSupply - inputs.totalVestingAmount - inputs.totalLeftover
+        inputs.totalSupply -
+        inputs.totalVestingAmount -
+        inputs.totalLeftover -
+        reservedBase
     assertPositiveSwapAmount(totalSwapAndMigrationAmount)
 
     // Swap_Amount = sum(li * (1/p(i-1) - 1/pi))
@@ -627,10 +635,14 @@ export function buildCurveWithLiquidityWeights(
     }
     sqrtPrices.push(pMax)
 
-    return finishCurve(
-        params,
-        inputs,
-        segmentedCurve(params, inputs, sqrtPrices, liquidityWeights)
+    return fitCurveToSupply(params, inputs, (reservedBase) =>
+        segmentedCurve(
+            params,
+            inputs,
+            sqrtPrices,
+            liquidityWeights,
+            reservedBase
+        )
     )
 }
 
@@ -667,9 +679,13 @@ export function buildCurveWithCustomSqrtPrices(
     }
 
     const inputs = prepareCurveInputs(params)
-    return finishCurve(
-        params,
-        inputs,
-        segmentedCurve(params, inputs, sqrtPrices, liquidityWeights)
+    return fitCurveToSupply(params, inputs, (reservedBase) =>
+        segmentedCurve(
+            params,
+            inputs,
+            sqrtPrices,
+            liquidityWeights,
+            reservedBase
+        )
     )
 }

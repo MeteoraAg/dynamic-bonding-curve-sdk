@@ -2,6 +2,16 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## [3.0.2] - 2026-12-29
+
+### Fixed
+
+- `buildCurveWithTwoSegments`, `buildCurveWithMidPrice`, `buildCurveWithLiquidityWeights` and `buildCurveWithCustomSqrtPrices` accept a `leftover` of 0. They threw `leftover is too small to cover the migration base rounding` for most inputs. The curve now gives up the base that the rounding needs, usually less than one token. A `leftover` that was only set to avoid the error can go back to 0.
+- `partnerWithdrawSurplus`, `creatorWithdrawSurplus`, `partnerWithdrawMigrationFee` and `creatorWithdrawMigrationFee` can be combined in one transaction for a wallet that has a wrapped SOL account. With a SOL quote, the second withdrawal failed with `AccountNotInitialized`.
+- `swap2WithTransferHook`, `claimPartnerTradingFee2` and `claimCreatorTradingFee2` work for a transfer hook that has no list of extra accounts. The transactions failed with `MissingRemainingAccountForTransferHook`.
+- `getLockedVestingParams`, and `lockedVesting` in the curve builders, split the vested amount over the periods in the smallest unit of the token. They rounded each period down to whole tokens and moved the rest to the cliff, and a schedule that vests less than one token per period unlocked everything there. For an amount that does not divide evenly, `amountPerPeriod` is now slightly higher and `cliffUnlockAmount` lower.
+- `validateConfigParameters`, which every config creation runs, rejects a fractional `creatorTradingFeePercentage`, `poolFeeBps`, `compoundingFeeBps`, `transferFeeBasisPoints`, `sqrtPriceStepBps`, `schedulerExpirationDuration`, or liquidity vesting `bpsPerPeriod` or `frequency`. The config was created with the fraction cut off.
+
 ## [3.0.1] - 2026-12-26
 
 ### Changed

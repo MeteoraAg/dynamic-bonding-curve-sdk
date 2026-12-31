@@ -3060,7 +3060,7 @@ const { instructions } = await client.pool.swap2WithTransferHook({
 
 - Use this function for pools whose base mint has a Token-2022 transfer hook.
 - The SDK derives and appends the transfer-hook remaining accounts for the base mint.
-- If `referralTokenAccount` is provided, the SDK includes both base and referral transfer-hook account groups.
+- If `referralTokenAccount` is provided and the referral fee is in the base token, the SDK also includes the transfer-hook accounts of the referral transfer.
 - The `receiver` parameter is optional. If provided, the output goes to the receiver's associated token account, which the payer creates if it does not exist. The input still comes from the `owner`'s token account, and the receiver does not sign. If the output is SOL and the receiver is not the `owner`, the receiver gets it as SOL, through a temporary wrapped SOL account derived from the `owner`, and also gets that account's rent, which the payer funds.
 
 ---
@@ -6053,6 +6053,7 @@ const lockedVestingParams = getLockedVestingParams(
 **Notes**
 
 - The `totalVestingDuration` is the total duration of the vesting. It must be calculated in terms of seconds => 1000ms (timestamp).
+- `amountPerPeriod` is rounded down to the smallest unit of the token. The remainder is added to `cliffUnlockAmount`.
 
 ---
 

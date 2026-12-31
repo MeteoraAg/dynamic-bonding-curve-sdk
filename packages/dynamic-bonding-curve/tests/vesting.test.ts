@@ -17,6 +17,19 @@ describe('getLockedVestingParams', () => {
         expect(params.cliffUnlockAmount.toString()).toBe('100000000')
     })
 
+    test('keeps the periods when each one unlocks less than one token', () => {
+        const params = getLockedVestingParams(
+            1000,
+            3000,
+            0,
+            3000,
+            0,
+            TokenDecimal.SIX
+        )
+        expect(params.amountPerPeriod).toBe(333_333n)
+        expect(params.cliffUnlockAmount).toBe(1_000n)
+    })
+
     test('rejects a vesting duration shorter than the number of periods', () => {
         expect(() =>
             getLockedVestingParams(1000, 100, 0, 50, 0, TokenDecimal.SIX)

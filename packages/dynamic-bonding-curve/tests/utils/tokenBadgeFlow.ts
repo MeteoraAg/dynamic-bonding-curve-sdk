@@ -53,7 +53,6 @@ import {
 import { sendTransaction } from './svm'
 import { associatedTokenAddress, getTokenAmount } from './token'
 
-// dynamic-bonding-curve/src/state/operator.rs
 enum DbcOperatorPermission {
     ClaimProtocolFee,
     ZapProtocolFee,
@@ -61,12 +60,10 @@ enum DbcOperatorPermission {
     CloseTokenBadge,
 }
 
-// cp-amm/src/state/operator.rs
 enum DammV2OperatorPermission {
     CreateConfigKey,
 }
 
-// cp-amm/src/state/config.rs
 enum DammV2ConfigPermission {
     CreatePoolWithoutMintValidation,
 }

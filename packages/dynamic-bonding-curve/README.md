@@ -4,7 +4,7 @@ A TypeScript SDK for interacting with the Dynamic Bonding Curve on Meteora.
 
 ## Overview
 
-This SDK provides a set of tools and methods to interact with the [Meteora Dynamic Bonding Curve](https://github.com/MeteoraAg/dynamic-bonding-curve). It lets developers create and manage dynamic bonding curves with custom configurations and fee structures.
+This SDK provides a set of tools and methods to interact with the [Meteora Dynamic Bonding Curve](https://docs.meteora.ag/developer-guides/dbc). It lets developers create and manage dynamic bonding curves with custom configurations and fee structures.
 
 ## Installation
 

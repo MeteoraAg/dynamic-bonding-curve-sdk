@@ -55,6 +55,38 @@ describe('validateConfigParameters', () => {
         ).toThrow('Invalid leftover address')
     })
 
+    test('rejects fractional percentages and bps, which the encoder would cut to an integer', () => {
+        const partnerLiquidityVestingInfo = {
+            vestingPercentage: 20,
+            bpsPerPeriod: 100,
+            numberOfPeriods: 10,
+            cliffDurationFromMigrationTime: 0,
+            frequency: 10,
+        }
+        const withVesting = {
+            ...config,
+            partnerPermanentLockedLiquidityPercentage: 80,
+            partnerLiquidityVestingInfo,
+        }
+        expect(() => validateConfigParameters(withVesting)).not.toThrow()
+        for (const fractional of [{ bpsPerPeriod: 100.5 }, { frequency: 10.5 }])
+            expect(() =>
+                validateConfigParameters({
+                    ...withVesting,
+                    partnerLiquidityVestingInfo: {
+                        ...partnerLiquidityVestingInfo,
+                        ...fractional,
+                    },
+                })
+            ).toThrow('Invalid partner liquidity vesting info')
+        expect(() =>
+            validateConfigParameters({
+                ...config,
+                creatorTradingFeePercentage: 12.5,
+            })
+        ).toThrow('must be a whole number between 0 and 100')
+    })
+
     test('checks the curve shape before running curve math on it', () => {
         expect(() =>
             validateConfigParameters({ ...config, curve: [] })
@@ -80,6 +112,9 @@ describe('validateCompoundingFeeBps', () => {
         ).toBe(true)
         expect(
             validateCompoundingFeeBps(MigratedCollectFeeMode.Compounding, 10001)
+        ).toBe(false)
+        expect(
+            validateCompoundingFeeBps(MigratedCollectFeeMode.Compounding, 500.5)
         ).toBe(false)
     })
 
@@ -121,6 +156,16 @@ describe('validateMigratedPoolFee', () => {
         }
     )
 
+    test('a fractional poolFeeBps fails', () => {
+        expect(
+            validateMigratedPoolFee(
+                { ...compounding, poolFeeBps: 300.5 },
+                MigrationOption.MET_DAMM_V2,
+                MigrationFeeOption.Customizable
+            )
+        ).toBe(false)
+    })
+
     test('a non-compounding mode with a compounding fee fails', () => {
         expect(
             validateMigratedPoolFee(
@@ -158,8 +203,11 @@ describe('validateMigratedPoolFee', () => {
         ).toBe(false)
     })
 
-    test('a market cap scheduler needs a sqrtPriceStepBps that fits a u16', () => {
-        const withStep = (sqrtPriceStepBps: number) =>
+    test('a market cap scheduler needs a whole expiration and a whole sqrtPriceStepBps that fits a u16', () => {
+        const withScheduler = (
+            sqrtPriceStepBps: number,
+            schedulerExpirationDuration = 3600
+        ) =>
             validateMigratedPoolFee(
                 {
                     collectFeeMode: MigratedCollectFeeMode.QuoteToken,
@@ -171,13 +219,15 @@ describe('validateMigratedPoolFee', () => {
                 {
                     numberOfPeriod: 4,
                     sqrtPriceStepBps,
-                    schedulerExpirationDuration: 3600,
+                    schedulerExpirationDuration,
                     reductionFactor: 9_000_000n,
                 },
                 0,
                 DammV2BaseFeeMode.FeeMarketCapSchedulerLinear
             )
-        expect(withStep(65_535)).toBe(true)
-        expect(withStep(65_536)).toBe(false)
+        expect(withScheduler(65_535)).toBe(true)
+        expect(withScheduler(65_536)).toBe(false)
+        expect(withScheduler(100.5)).toBe(false)
+        expect(withScheduler(100, 3600.5)).toBe(false)
     })
 })

@@ -1,4 +1,5 @@
 import {
+    address,
     generateKeyPairSigner,
     getAddressEncoder,
     getProgramDerivedAddress,
@@ -11,6 +12,7 @@ import {
 } from '@solana/kit'
 import {
     fetchMint,
+    findExtraAccountMetaListPda,
     getExtraAccountMetasEncoder,
     TOKEN_2022_PROGRAM_ADDRESS,
     type Mint,
@@ -18,6 +20,7 @@ import {
 import type { LiteSVM } from 'litesvm'
 import { beforeEach, describe, expect, test } from 'vitest'
 import {
+    CollectFeeMode,
     deriveDbcPoolAddress,
     deriveDbcPoolAuthority,
     DYNAMIC_BONDING_CURVE_PROGRAM_ID,
@@ -264,6 +267,96 @@ describe('transfer hook SDK tests', { timeout: 90000 }, () => {
             )
         ).toContain(await deriveRecordAccount(receiver.address))
     })
+
+    test.each([
+        ['does not exist', false],
+        ['is not initialized', true],
+    ])(
+        'swaps and claims with a hook whose extra account list %s',
+        async (_, fundList) => {
+            // The compute budget builtin accepts any instruction, so it can
+            // stand in for a hook that needs no extra accounts.
+            const transferHookProgram = address(
+                'ComputeBudget111111111111111111111111111111'
+            )
+            const config = await generateKeyPairSigner()
+            const baseMint = await generateKeyPairSigner()
+            const { instructions } =
+                await dbcClient.partner.createConfigAndPoolWithTransferHook({
+                    ...buildTransferHookCurveConfig(),
+                    collectFeeMode: CollectFeeMode.OutputToken,
+                    config,
+                    feeClaimer: partner.address,
+                    leftoverReceiver: partner.address,
+                    payer: poolCreator,
+                    quoteMint: NATIVE_MINT,
+                    transferHookProgram,
+                    preCreatePoolParam: {
+                        baseMint,
+                        name: TOKEN_NAME,
+                        symbol: TOKEN_SYMBOL,
+                        uri: TOKEN_URI,
+                        poolCreator,
+                    },
+                })
+            await sendTransaction(svm, instructions, poolCreator)
+            if (fundList) {
+                const [list] = await findExtraAccountMetaListPda(
+                    { mint: baseMint.address },
+                    { programAddress: transferHookProgram }
+                )
+                fundSol(svm, list)
+            }
+
+            const pool = await derivePool(config.address, baseMint.address)
+            const swapParams = {
+                swapMode: SwapMode.ExactIn,
+                minimumAmountOut: 0n,
+                owner: user,
+                pool,
+            } as const
+            const referralTokenAccount =
+                await getOrCreateAssociatedTokenAccount(
+                    svm,
+                    user,
+                    baseMint.address,
+                    (await generateKeyPairSigner()).address,
+                    TOKEN_2022_PROGRAM_ADDRESS
+                )
+            const buy = await dbcClient.pool.swap2WithTransferHook({
+                ...swapParams,
+                swapBaseForQuote: false,
+                amountIn: 1_000_000n,
+                referralTokenAccount,
+            })
+            await sendTransaction(svm, buy.instructions, user)
+            expect(getTokenAmount(svm, referralTokenAccount) > 0n).toBe(true)
+
+            const sell = await dbcClient.pool.swap2WithTransferHook({
+                ...swapParams,
+                swapBaseForQuote: true,
+                amountIn: 1_000n,
+                referralTokenAccount: null,
+            })
+            await sendTransaction(svm, sell.instructions, user)
+
+            const claim = await dbcClient.partner.claimPartnerTradingFee2({
+                feeClaimer: partner,
+                payer: partner,
+                pool,
+                maxBaseAmount: 1_000n,
+                maxQuoteAmount: 0n,
+                receiver: partner.address,
+            })
+            await sendTransaction(svm, claim.instructions, partner)
+            const claimed = await associatedTokenAddress(
+                baseMint.address,
+                partner.address,
+                TOKEN_2022_PROGRAM_ADDRESS
+            )
+            expect(getTokenAmount(svm, claimed)).toBe(1_000n)
+        }
+    )
 
     test('swap2WithTransferHook skips base referral hook accounts when the referral fee is in quote', async () => {
         const { pool } = await createPoolAndHookAccounts()

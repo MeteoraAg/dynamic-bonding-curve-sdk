@@ -6,10 +6,8 @@ import {
     type Instruction,
     type TransactionSigner,
 } from '@solana/kit'
-import { getCreateAssociatedTokenIdempotentInstruction } from '@solana-program/token-2022'
 import { getCurrentPoint, type DbcRpc } from './chain'
 import {
-    findAssociatedTokenAccount,
     getOrCreateATAInstruction,
     getTemporaryWrappedSolAccount,
     unwrapSOLInstruction,
@@ -64,46 +62,6 @@ export async function rateLimiterApplied(params: {
     )
 }
 
-/**
- * A swap's token account and its create instruction. The wSOL account always
- * gets one: the unwrap closes it, and another SOL swap in the same transaction
- * has to find it open.
- */
-async function getOrCreateSwapTokenAccount(
-    params: {
-        rpc: DbcRpc
-        payer: TransactionSigner
-    },
-    mint: Address,
-    owner: Address,
-    tokenProgram: Address
-): Promise<{ ataPubkey: Address; ix?: Instruction }> {
-    if (!isNativeSol(mint)) {
-        return getOrCreateATAInstruction(
-            params.rpc,
-            mint,
-            owner,
-            params.payer,
-            tokenProgram
-        )
-    }
-    const ataPubkey = await findAssociatedTokenAccount(
-        mint,
-        owner,
-        tokenProgram
-    )
-    return {
-        ataPubkey,
-        ix: getCreateAssociatedTokenIdempotentInstruction({
-            payer: params.payer,
-            ata: ataPubkey,
-            owner,
-            mint,
-            tokenProgram,
-        }),
-    }
-}
-
 /** Create the input and output token accounts of a swap, wrap and unwrap SOL, and add the instructions sysvar. */
 export async function prepareSwapAccounts(params: {
     rpc: DbcRpc
@@ -132,10 +90,11 @@ export async function prepareSwapAccounts(params: {
         params.outputOwner !== params.unwrapAuthority.address
     const [{ ataPubkey: inputTokenAccount, ix: createInputAtaIx }, output] =
         await Promise.all([
-            getOrCreateSwapTokenAccount(
-                params,
+            getOrCreateATAInstruction(
+                params.rpc,
                 params.inputMint,
                 params.inputOwner.address,
+                params.payer,
                 params.inputTokenProgram
             ),
             solToOtherWallet
@@ -147,10 +106,11 @@ export async function prepareSwapAccounts(params: {
                       destination: params.outputOwner,
                       tokenProgram: params.outputTokenProgram,
                   })
-                : getOrCreateSwapTokenAccount(
-                      params,
+                : getOrCreateATAInstruction(
+                      params.rpc,
                       params.outputMint,
                       params.outputOwner,
+                      params.payer,
                       params.outputTokenProgram
                   ).then(({ ataPubkey, ix }) => ({
                       address: ataPubkey,

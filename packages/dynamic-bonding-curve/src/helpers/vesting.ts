@@ -76,12 +76,14 @@ export function getLockedVestingParams(
     }
 
     // amount_per_period rounds down; the remainder is added to the cliff unlock
-    const roundedAmountPerPeriod = Math.floor(
-        (totalLockedVestingAmount - cliffUnlockAmount) / numberOfVestingPeriod
+    const totalAmount = convertToLamports(
+        totalLockedVestingAmount,
+        tokenBaseDecimal
     )
-    const adjustedCliffUnlockAmount =
-        totalLockedVestingAmount -
-        roundedAmountPerPeriod * numberOfVestingPeriod
+    const numberOfPeriod = BigInt(numberOfVestingPeriod)
+    const amountPerPeriod =
+        (totalAmount - convertToLamports(cliffUnlockAmount, tokenBaseDecimal)) /
+        numberOfPeriod
 
     const periodFrequency = Math.floor(
         totalVestingDuration / numberOfVestingPeriod
@@ -93,17 +95,11 @@ export function getLockedVestingParams(
     }
 
     return {
-        amountPerPeriod: convertToLamports(
-            roundedAmountPerPeriod,
-            tokenBaseDecimal
-        ),
+        amountPerPeriod,
         cliffDurationFromMigrationTime: BigInt(cliffDurationFromMigrationTime),
         frequency: BigInt(periodFrequency),
-        numberOfPeriod: BigInt(numberOfVestingPeriod),
-        cliffUnlockAmount: convertToLamports(
-            adjustedCliffUnlockAmount,
-            tokenBaseDecimal
-        ),
+        numberOfPeriod,
+        cliffUnlockAmount: totalAmount - amountPerPeriod * numberOfPeriod,
     }
 }
 
