@@ -1995,8 +1995,8 @@ packages:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2731,7 +2731,7 @@ snapshots:
       '@solana/functional': 8.6.0(typescript@5.8.2)
       '@solana/rpc-subscriptions-spec': 8.6.0(typescript@5.8.2)
       '@solana/subscribable': 8.6.0(typescript@5.8.2)
-      ws: 8.23.1
+      ws: 8.23.4
     optionalDependencies:
       typescript: 5.8.2
     transitivePeerDependencies:
@@ -3907,6 +3907,6 @@ snapshots:
 
   word-wrap@1.2.5: {}
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   yocto-queue@0.1.0: {}

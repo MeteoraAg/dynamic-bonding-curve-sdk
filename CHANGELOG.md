@@ -2,6 +2,16 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## commons [0.1.0] - [PR #145](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/pull/145)
+
+### Added
+
+- Added `dynamic-bonding-curve-commons` crate for DBC release 0.2.2. It is not published to crates.io, depend on it from git. It replaces the `dynamic-bonding-curve-sdk` crate of the DBC program repository.
+- Added `declare_program!(dynamic_bonding_curve)` types and instruction structs, generated from the same IDL as the TypeScript SDK.
+- Added `quote_exact_in()`, `quote_partial_fill()` and `quote_exact_out()` to quote the three modes of a swap. They cover the curve, the base fee schedules, rate limiter, dynamic fee, collect fee mode, referral, first swap with the minimum fee, activation type and Token-2022 transfer fee. Unlike the replaced crate, `quote_exact_out()` takes a referral.
+- Added Token-2022 transfer fee helpers and `get_extra_account_metas_for_transfer_hook()` for transfer hook pools.
+- Added PDA helpers, program constants and `PoolError`.
+
 ## [3.0.2] - 2026-12-29
 
 ### Changed
