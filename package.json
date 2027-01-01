@@ -40,7 +40,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,md}\"",
     "generate": "node codama.mjs",
-    "generate:go": "node go/codama.mjs"
+    "generate:go": "node go/codama.mjs && tsx go/dbc/testdata/vectors.ts"
   },
   "exports": {
     ".": {
