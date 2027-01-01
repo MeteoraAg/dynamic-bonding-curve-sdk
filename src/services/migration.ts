@@ -252,6 +252,11 @@ export class MigrationService extends DynamicBondingCurveProgram {
         }
     }
 
+    /**
+     * Build a transaction that creates the metadata account for a migration to DAMM v1.
+     *
+     * @deprecated Only a migration to DAMM v1 needs this account.
+     */
     async createDammV1MigrationMetadata(
         params: CreateDammV1MigrationMetadataParams
     ): Promise<{ instructions: Instruction[] }> {
@@ -322,7 +327,11 @@ export class MigrationService extends DynamicBondingCurveProgram {
         return { vaults, preInstructions }
     }
 
-    /** Build a transaction that migrates a completed virtual pool to DAMM v1. */
+    /**
+     * Build a transaction that migrates a completed virtual pool to DAMM v1.
+     *
+     * @deprecated Fails from DAMM v1 release 0.6.0, which no longer creates pools.
+     */
     async migrateToDammV1(
         params: MigrateToDammV1Params
     ): Promise<{ instructions: Instruction[] }> {
@@ -409,7 +418,11 @@ export class MigrationService extends DynamicBondingCurveProgram {
         }
     }
 
-    /** Build a transaction that locks the partner's or the creator's DAMM v1 LP tokens. */
+    /**
+     * Build a transaction that locks the partner's or the creator's DAMM v1 LP tokens.
+     *
+     * @deprecated Fails from DAMM v1 release 0.6.0, which no longer locks LP tokens.
+     */
     async lockDammV1LpToken(
         params: DammLpTokenParams
     ): Promise<{ instructions: Instruction[] }> {

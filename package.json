@@ -39,7 +39,8 @@
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,md}\"",
-    "generate": "node codama.mjs"
+    "generate": "node codama.mjs",
+    "generate:go": "node go/codama.mjs && tsx go/dbc/testdata/vectors.ts"
   },
   "exports": {
     ".": {
@@ -56,6 +57,7 @@
   },
   "devDependencies": {
     "@codama/nodes-from-anchor": "^1.5.6",
+    "@codama/renderers-go": "^2.1.1",
     "@codama/renderers-js": "^2.9.1",
     "@eslint/js": "^9.23.0",
     "@solana/kit": "^8.6.0",

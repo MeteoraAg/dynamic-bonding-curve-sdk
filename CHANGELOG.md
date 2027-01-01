@@ -2,6 +2,16 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## go [0.1.0] - [PR #148](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/pull/148)
+
+### Added
+
+- Added a Go SDK for DBC release 0.2.2, `github.com/MeteoraAg/dynamic-bonding-curve-sdk/go`. It is built on `solana-go` and released with tags of the form `go/v0.1.0`.
+- Added the `dynamicbondingcurve` package with the program's accounts, events, errors and instructions, generated from the same IDL as the TypeScript SDK. It leaves out the operator and admin instructions.
+- Added the `dbc` package with a client that reads accounts and builds the instructions to create configs and pools, buy in the launch transaction, swap, claim fees, withdraw surplus and migration fees, and migrate to DAMM v2. It covers Token-2022 tokens with a transfer fee or a transfer hook.
+- Added quotes for the three modes of a swap and the six curve builders, which match the TypeScript SDK and the program.
+- Added helpers for prices, slippage, base and dynamic fees, vesting, curve progress, trading fees, surplus, and how the supply and the migrated amounts are divided.
+
 ## commons [0.1.0] - [PR #145](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/pull/145)
 
 ### Added
@@ -11,6 +21,12 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 - Added `quote_exact_in()`, `quote_partial_fill()` and `quote_exact_out()` to quote the three modes of a swap. They cover the curve, the base fee schedules, rate limiter, dynamic fee, collect fee mode, referral, first swap with the minimum fee, activation type and Token-2022 transfer fee. Unlike the replaced crate, `quote_exact_out()` takes a referral.
 - Added Token-2022 transfer fee helpers and `get_extra_account_metas_for_transfer_hook()` for transfer hook pools.
 - Added PDA helpers, program constants and `PoolError`.
+
+## [Unreleased]
+
+### Deprecated
+
+- `createDammV1MigrationMetadata`, `migrateToDammV1` and `lockDammV1LpToken`. DAMM v1 creates no pools and locks no LP tokens from release 0.6.0, so a pool can only migrate to DAMM v2.
 
 ## [3.0.2] - 2026-12-29
 

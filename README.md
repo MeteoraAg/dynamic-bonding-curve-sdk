@@ -1,6 +1,7 @@
 # Dynamic Bonding Curve SDK
 
-TypeScript SDK and Rust crate for the Meteora Dynamic Bonding Curve program.
+TypeScript SDK, Rust crate and Go module for the Meteora Dynamic Bonding Curve
+program.
 
 The function reference is in [docs.md](docs.md).
 
@@ -152,19 +153,18 @@ await send(instructions, user)
 2. The creator creates a pool.
 3. The pool is tradeable on the Dynamic Bonding Curve.
 4. Meteora's migrator service migrates the pool to DAMM v2 once the quote
-   reserve reaches the migration quote threshold. Existing pools created with
-   `MigrationOption.MET_DAMM` can still graduate to DAMM v1; new configs and
-   new pools cannot use that option.
+   reserve reaches the migration quote threshold. New configs and new pools
+   cannot use `MigrationOption.MET_DAMM`.
 5. The graduated pool is tradeable on DAMM v2. Existing DAMM v1-graduated
    pools remain tradeable on DAMM v1.
 
 ### DAMM v1 migration
 
-1. `createDammV1MigrationMetadata`
-2. `createLocker` (if the token has locked vesting)
-3. `migrateToDammV1`
-4. `lockDammV1LpToken` (if `creatorPermanentLockedLiquidityPercentage` or `partnerPermanentLockedLiquidityPercentage` is > 0)
-5. `claimDammV1LpToken` (if `creatorLiquidityPercentage` or `partnerLiquidityPercentage` is > 0)
+From DAMM v1 release 0.6.0, you can no longer migrate a pool to DAMM v1 or lock
+its LP tokens: `migrateToDammV1` and `lockDammV1LpToken` fail.
+
+For a pool that migrated before, use `claimDammV1LpToken` to claim the LP tokens
+(if `creatorLiquidityPercentage` or `partnerLiquidityPercentage` is > 0).
 
 ### DAMM v2 migration
 
@@ -172,7 +172,7 @@ await send(instructions, user)
 2. `migrateToDammV2`
 
 The [Manual Migrator UI](https://migrator.meteora.ag) can migrate a pool to
-DAMM v1 or DAMM v2 on mainnet and devnet.
+DAMM v2 on mainnet and devnet.
 
 ## Rust
 
@@ -216,6 +216,18 @@ let quote = quote_exact_in(QuoteExactInParams {
     output_mint_data: &output_mint_account_data,
 })?;
 ```
+
+## Go
+
+The Go SDK in [go/](go) has account readers, instruction builders, curve
+builders, quotes and helpers on top of
+[solana-go](https://github.com/gagliardetto/solana-go):
+
+```bash
+go get github.com/MeteoraAg/dynamic-bonding-curve-sdk/go@latest
+```
+
+Usage is in [go/README.md](go/README.md).
 
 ## CPI Example
 

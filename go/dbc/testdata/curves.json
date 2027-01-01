@@ -1,0 +1,1814 @@
+[
+ {
+  "settings": "plain",
+  "builder": "percentage",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 85000000000,
+   "sqrtStartPrice": "86237123546078176",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "406546438663740001",
+     "liquidity": "90300218642267337039103642554570"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "plain",
+  "builder": "marketCap",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 88576623265,
+   "sqrtStartPrice": "101036978723608847",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "378045756631117546",
+     "liquidity": "108809053800245835589290351282740"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "plain",
+  "builder": "twoSegments",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 84000000000,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "140522657480214663",
+     "liquidity": "128542070403862312330000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "98972049317737215214000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "plain",
+  "builder": "midPrice",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 84000000000,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "184467440737095516",
+     "liquidity": "118939651991647212730000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "96397825248748847975000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "plain",
+  "builder": "liquidityWeights",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 133265776710,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "109722792218158005",
+     "liquidity": "23215569367007307466000000000000"
+    },
+    {
+     "sqrtPrice": "119155296612956134",
+     "liquidity": "27858683240408768959000000000000"
+    },
+    {
+     "sqrtPrice": "129398682114215588",
+     "liquidity": "33430419888490522751000000000000"
+    },
+    {
+     "sqrtPrice": "140522657480214662",
+     "liquidity": "40116503866188622658000000000000"
+    },
+    {
+     "sqrtPrice": "152602924099892277",
+     "liquidity": "48139804639426352761000000000000"
+    },
+    {
+     "sqrtPrice": "165721691159422763",
+     "liquidity": "57767765567311609384000000000000"
+    },
+    {
+     "sqrtPrice": "179968235095951792",
+     "liquidity": "69321318680773931726000000000000"
+    },
+    {
+     "sqrtPrice": "195439507145713762",
+     "liquidity": "83185582416928714356000000000000"
+    },
+    {
+     "sqrtPrice": "212240793121045035",
+     "liquidity": "99822698900314450263000000000000"
+    },
+    {
+     "sqrtPrice": "230486429906237906",
+     "liquidity": "119787238680377347280000000000000"
+    },
+    {
+     "sqrtPrice": "250300583548165863",
+     "liquidity": "143744686416452788880000000000000"
+    },
+    {
+     "sqrtPrice": "271818094236778249",
+     "liquidity": "172493623699743360580000000000000"
+    },
+    {
+     "sqrtPrice": "295185393925764466",
+     "liquidity": "206992348439692023410000000000000"
+    },
+    {
+     "sqrtPrice": "320561502838022085",
+     "liquidity": "248390818127630423450000000000000"
+    },
+    {
+     "sqrtPrice": "348119111637393717",
+     "liquidity": "298068981753156484930000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "357682778103787791200000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "plain",
+  "builder": "customSqrtPrices",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 137886057607,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "130438178253327822",
+     "liquidity": "149420344328916293040000000000000"
+    },
+    {
+     "sqrtPrice": "260876356506655644",
+     "liquidity": "74710172164458146518000000000000"
+    },
+    {
+     "sqrtPrice": "553402322211286548",
+     "liquidity": "112065258246687219780000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "percentage",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 85000000000,
+   "sqrtStartPrice": "114323358755625801",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "374817296521444690",
+     "liquidity": "111035218079747099562638740756864"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "marketCap",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 77749703413,
+   "sqrtStartPrice": "101036978676481816",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "378045756631117540",
+     "liquidity": "95509078449164912949556214331558"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "twoSegments",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 98823529411,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "140522657480214663",
+     "liquidity": "8338475711651431888100000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "140191224511068452980000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "midPrice",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 98823529411,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "184467440737095516",
+     "liquidity": "51155667455470823228000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "151669691792464945720000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "liquidityWeights",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 118936692674,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "109722792218158005",
+     "liquidity": "20719370773349003159000000000000"
+    },
+    {
+     "sqrtPrice": "119155296612956134",
+     "liquidity": "24863244928018803791000000000000"
+    },
+    {
+     "sqrtPrice": "129398682114215588",
+     "liquidity": "29835893913622564549000000000000"
+    },
+    {
+     "sqrtPrice": "140522657480214662",
+     "liquidity": "35803072696347073315000000000000"
+    },
+    {
+     "sqrtPrice": "152602924099892277",
+     "liquidity": "42963687235616492951000000000000"
+    },
+    {
+     "sqrtPrice": "165721691159422763",
+     "liquidity": "51556424682739779109000000000000"
+    },
+    {
+     "sqrtPrice": "179968235095951792",
+     "liquidity": "61867709619287735345000000000000"
+    },
+    {
+     "sqrtPrice": "195439507145713762",
+     "liquidity": "74241251543145279099000000000000"
+    },
+    {
+     "sqrtPrice": "212240793121045035",
+     "liquidity": "89089501851774328703000000000000"
+    },
+    {
+     "sqrtPrice": "230486429906237906",
+     "liquidity": "106907402222129200660000000000000"
+    },
+    {
+     "sqrtPrice": "250300583548165863",
+     "liquidity": "128288882666555015930000000000000"
+    },
+    {
+     "sqrtPrice": "271818094236778249",
+     "liquidity": "153946659199866031550000000000000"
+    },
+    {
+     "sqrtPrice": "295185393925764466",
+     "liquidity": "184735991039839229570000000000000"
+    },
+    {
+     "sqrtPrice": "320561502838022085",
+     "liquidity": "221683189247807071340000000000000"
+    },
+    {
+     "sqrtPrice": "348119111637393717",
+     "liquidity": "266019827097368464880000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "319223792516842166150000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "vesting, leftover and migration fee",
+  "builder": "customSqrtPrices",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 119959949743,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 12857142857142,
+    "cliffDurationFromMigrationTime": 3600,
+    "frequency": 86400,
+    "numberOfPeriod": 7,
+    "cliffUnlockAmount": 10000000000006
+   },
+   "migrationFeeOption": 2,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 15,
+    "creatorFeePercentage": 40
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 0,
+    "dynamicFee": 0,
+    "poolFeeBps": 0
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 0,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 0,
+    "sqrtPriceStepBps": 0,
+    "schedulerExpirationDuration": 0,
+    "reductionFactor": 0
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 0,
+   "curve": [
+    {
+     "sqrtPrice": "130438178253327822",
+     "liquidity": "129994702202270426510000000000000"
+    },
+    {
+     "sqrtPrice": "260876356506655644",
+     "liquidity": "64997351101135213254000000000000"
+    },
+    {
+     "sqrtPrice": "553402322211286548",
+     "liquidity": "97496026651702819881000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "percentage",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 85000000000,
+   "sqrtStartPrice": "86237123352914650",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "406546438663740001",
+     "liquidity": "90300218587811510198776868637924"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "marketCap",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 88576623265,
+   "sqrtStartPrice": "101036978416948486",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "378045756631117546",
+     "liquidity": "108809053679789639608683365961902"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "twoSegments",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 84000000000,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "140522657480214663",
+     "liquidity": "128542071519749206240000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "98972049132232934063000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "midPrice",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 84000000000,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "184467440737095516",
+     "liquidity": "118939652684755302020000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "96397824950025677144000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "liquidityWeights",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 133265777192,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "109722792218158005",
+     "liquidity": "23215569450994229948000000000000"
+    },
+    {
+     "sqrtPrice": "119155296612956134",
+     "liquidity": "27858683341193075938000000000000"
+    },
+    {
+     "sqrtPrice": "129398682114215588",
+     "liquidity": "33430420009431691125000000000000"
+    },
+    {
+     "sqrtPrice": "140522657480214662",
+     "liquidity": "40116504011318024707000000000000"
+    },
+    {
+     "sqrtPrice": "152602924099892277",
+     "liquidity": "48139804813581635220000000000000"
+    },
+    {
+     "sqrtPrice": "165721691159422763",
+     "liquidity": "57767765776297948335000000000000"
+    },
+    {
+     "sqrtPrice": "179968235095951792",
+     "liquidity": "69321318931557538466000000000000"
+    },
+    {
+     "sqrtPrice": "195439507145713762",
+     "liquidity": "83185582717869042445000000000000"
+    },
+    {
+     "sqrtPrice": "212240793121045035",
+     "liquidity": "99822699261442843969000000000000"
+    },
+    {
+     "sqrtPrice": "230486429906237906",
+     "liquidity": "119787239113731419730000000000000"
+    },
+    {
+     "sqrtPrice": "250300583548165863",
+     "liquidity": "143744686936477675810000000000000"
+    },
+    {
+     "sqrtPrice": "271818094236778249",
+     "liquidity": "172493624323773224910000000000000"
+    },
+    {
+     "sqrtPrice": "295185393925764466",
+     "liquidity": "206992349188527860600000000000000"
+    },
+    {
+     "sqrtPrice": "320561502838022085",
+     "liquidity": "248390819026233428080000000000000"
+    },
+    {
+     "sqrtPrice": "348119111637393717",
+     "liquidity": "298068982831480090480000000000000"
+    },
+    {
+     "sqrtPrice": "378045756631117544",
+     "liquidity": "357682779397776117860000000000000"
+    }
+   ]
+  }
+ },
+ {
+  "settings": "compounding",
+  "builder": "customSqrtPrices",
+  "config": {
+   "poolFees": {
+    "baseFee": {
+     "cliffFeeNumerator": 500000000,
+     "firstFactor": 60,
+     "secondFactor": 60,
+     "thirdFactor": 602,
+     "baseFeeMode": 1
+    },
+    "dynamicFee": {
+     "binStep": 1,
+     "binStepU128": "1844674407370955",
+     "filterPeriod": 10,
+     "decayPeriod": 120,
+     "reductionFactor": 5000,
+     "maxVolatilityAccumulator": 14460000,
+     "variableFeeControl": 1147
+    }
+   },
+   "collectFeeMode": 0,
+   "migrationOption": 1,
+   "activationType": 1,
+   "tokenType": 0,
+   "tokenDecimal": 6,
+   "partnerLiquidityPercentage": 0,
+   "partnerPermanentLockedLiquidityPercentage": 50,
+   "creatorLiquidityPercentage": 20,
+   "creatorPermanentLockedLiquidityPercentage": 0,
+   "migrationQuoteThreshold": 137886057770,
+   "sqrtStartPrice": "101036978416954620",
+   "lockedVesting": {
+    "amountPerPeriod": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0,
+    "numberOfPeriod": 0,
+    "cliffUnlockAmount": 0
+   },
+   "migrationFeeOption": 6,
+   "tokenSupply": {
+    "preMigrationTokenSupply": 1000000000000000,
+    "postMigrationTokenSupply": 1000000000000000
+   },
+   "creatorTradingFeePercentage": 30,
+   "tokenUpdateAuthority": 1,
+   "migrationFee": {
+    "feePercentage": 0,
+    "creatorFeePercentage": 0
+   },
+   "migratedPoolFee": {
+    "collectFeeMode": 2,
+    "dynamicFee": 1,
+    "poolFeeBps": 400
+   },
+   "poolCreationFee": 10000000,
+   "partnerLiquidityVestingInfo": {
+    "vestingPercentage": 0,
+    "bpsPerPeriod": 0,
+    "numberOfPeriods": 0,
+    "cliffDurationFromMigrationTime": 0,
+    "frequency": 0
+   },
+   "creatorLiquidityVestingInfo": {
+    "vestingPercentage": 30,
+    "bpsPerPeriod": 100,
+    "numberOfPeriods": 90,
+    "cliffDurationFromMigrationTime": 86400,
+    "frequency": 86400
+   },
+   "migratedPoolBaseFeeMode": 4,
+   "migratedPoolMarketCapFeeSchedulerParams": {
+    "numberOfPeriod": 20,
+    "sqrtPriceStepBps": 2238,
+    "schedulerExpirationDuration": 2592000,
+    "reductionFactor": 987
+   },
+   "enableFirstSwapWithMinFee": true,
+   "compoundingFeeBps": 5000,
+   "curve": [
+    {
+     "sqrtPrice": "130438178253327822",
+     "liquidity": "149420344506196796410000000000000"
+    },
+    {
+     "sqrtPrice": "260876356506655644",
+     "liquidity": "74710172253098398203000000000000"
+    },
+    {
+     "sqrtPrice": "553402322211286548",
+     "liquidity": "112065258379647597300000000000000"
+    }
+   ]
+  }
+ }
+]
