@@ -144,10 +144,10 @@ const (
 	MigratedBaseFeeModeFixed            MigratedBaseFeeMode = 0
 	migratedBaseFeeModeFixedExponential MigratedBaseFeeMode = 1
 	// MigratedBaseFeeModeMarketCapSchedulerLinear lowers the fee by a fixed step
-	// each time the price rises by a set amount.
+	// each time the sqrt price rises by a fixed share of the initial one.
 	MigratedBaseFeeModeMarketCapSchedulerLinear MigratedBaseFeeMode = 3
 	// MigratedBaseFeeModeMarketCapSchedulerExponential lowers the fee by a fixed
-	// share each time the price rises by a set amount.
+	// share each time the sqrt price rises by a fixed share of the initial one.
 	MigratedBaseFeeModeMarketCapSchedulerExponential MigratedBaseFeeMode = 4
 )
 
