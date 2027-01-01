@@ -446,7 +446,7 @@ const u128Fields = new Set([
     'sqrtStartPrice',
 ])
 
-function write(file: string, vectors: unknown): void {
+function toJson(vectors: unknown): string {
     const json = JSON.stringify(
         vectors,
         (key, value) => {
@@ -459,8 +459,8 @@ function write(file: string, vectors: unknown): void {
         },
         1
     )
-    writeFileSync(new URL(file, import.meta.url), json + '\n')
+    return json + '\n'
 }
 
-write('quotes.json', pools)
-write('curves.json', curves)
+writeFileSync(new URL('quotes.json', import.meta.url), toJson(pools))
+writeFileSync(new URL('curves.json', import.meta.url), toJson(curves))
