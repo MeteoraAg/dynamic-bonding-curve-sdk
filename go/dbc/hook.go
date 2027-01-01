@@ -15,7 +15,8 @@ import (
 type hookTransfer struct {
 	kind                           dynamicbondingcurve.AccountsType
 	source, destination, authority solana.PublicKey
-	// receiver owns the destination, which may not exist yet.
+	// receiver owns the destination, which may not exist yet. It is zero for a
+	// destination that has to.
 	receiver solana.PublicKey
 }
 
@@ -259,7 +260,9 @@ func (r *hookResolver) accountData(ctx context.Context, index, offset, length ui
 		switch {
 		case !isEmpty(accounts[0]):
 			data = accounts[0].Data.GetBinary()
-		case key == r.transfer.destination:
+		case key == r.transfer.source:
+			data = newTokenAccountData(r.mint, r.transfer.authority)
+		case key == r.transfer.destination && !r.transfer.receiver.IsZero():
 			data = newTokenAccountData(r.mint, r.transfer.receiver)
 		default:
 			return nil, fmt.Errorf("%w: %s", ErrAccountNotFound, key)

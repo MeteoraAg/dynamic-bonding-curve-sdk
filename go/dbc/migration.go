@@ -13,7 +13,7 @@ const (
 	// protocolMigrationFeeBps is the protocol's share of what a pool migrates.
 	protocolMigrationFeeBps = 20
 	// swapBufferPercent is how much more base than the swaps need a pool starts
-	// with, for the swap that completes the curve.
+	// with.
 	swapBufferPercent = 25
 )
 
@@ -128,7 +128,7 @@ type curveNeeds struct {
 	swapBase                      uint64
 	migrationBase, migrationQuote uint64
 	// supply is swapBase, migrationBase and the locked vesting. A pool starts
-	// with a buffer on top, for the swap that completes the curve.
+	// with a buffer on top.
 	supply, supplyWithBuffer uint64
 }
 

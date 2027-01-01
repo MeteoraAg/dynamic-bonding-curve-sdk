@@ -60,7 +60,7 @@ func splitFee(fee uint64, hasReferral bool) (feeSplit, error) {
 	}
 	split := feeSplit{trading: fee - protocol, protocol: protocol}
 	if hasReferral {
-		split.referral = protocol * referralFeePercent / 100
+		split.referral = percentOf(protocol, referralFeePercent)
 		split.protocol -= split.referral
 	}
 	return split, nil

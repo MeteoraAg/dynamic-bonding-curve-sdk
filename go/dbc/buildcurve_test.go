@@ -235,7 +235,8 @@ func TestPercentageSupplyOnMigration(t *testing.T) {
 }
 
 func TestBuildCurveRejects(t *testing.T) {
-	plain := curveSettings(t)["plain"]
+	settings := curveSettings(t)
+	plain, compounding := settings["plain"], settings["compounding"]
 	noSupply := plain
 	noSupply.Token.Leftover = plain.Token.TotalSupply
 	allFee := plain
@@ -244,6 +245,12 @@ func TestBuildCurveRejects(t *testing.T) {
 	for name, build := range map[string]func() (dynamicbondingcurve.ConfigParameters, error){
 		"no supply for the curve": func() (dynamicbondingcurve.ConfigParameters, error) {
 			return dbc.BuildCurve(noSupply, 20, 1_000_000_000)
+		},
+		"no threshold": func() (dynamicbondingcurve.ConfigParameters, error) {
+			return dbc.BuildCurve(compounding, 20, 0)
+		},
+		"market cap that rounds to no threshold": func() (dynamicbondingcurve.ConfigParameters, error) {
+			return dbc.BuildCurveWithMarketCap(compounding, 1, 2)
 		},
 		"migration fee of 100%": func() (dynamicbondingcurve.ConfigParameters, error) {
 			return dbc.BuildCurve(allFee, 20, 1_000_000_000)

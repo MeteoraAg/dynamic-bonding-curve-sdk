@@ -74,36 +74,44 @@ func TestTransferHookAccounts(t *testing.T) {
 	// The accounts before the extra ones: 0 source, 1 mint, 2 destination, 3
 	// authority, 4 the list.
 	tests := []struct {
-		name  string
-		sell  bool
-		metas []extraMeta
-		want  []*solana.AccountMeta
+		name string
+		sell bool
+		// exists says that the user has its account of the token.
+		exists bool
+		metas  []extraMeta
+		want   []*solana.AccountMeta
 	}{
-		{"no entries", false, nil, nil},
-		{"literal addresses", false,
+		{"no entries", false, false, nil, nil},
+		{"literal addresses", false, false,
 			[]extraMeta{{config: other[:], writable: 1}, {config: otherProgram[:]}},
 			[]*solana.AccountMeta{solana.Meta(other).WRITE(), solana.Meta(otherProgram)}},
-		{"PDA of the hook", false,
+		{"PDA of the hook", false, false,
 			[]extraMeta{{kind: hookPDA, config: slices.Concat(literalSeed("counter"), keySeed(1)), writable: 1}},
 			[]*solana.AccountMeta{solana.Meta(pda(hook, []byte("counter"), mint[:])).WRITE()}},
-		{"PDA from the instruction", false,
+		{"PDA from the instruction", false, false,
 			[]extraMeta{{kind: hookPDA, config: dataSeed(0, 8)}},
 			[]*solana.AccountMeta{solana.Meta(pda(hook, execute))}},
-		{"PDA of another program, from an entry before it", false,
+		{"PDA of another program, from an entry before it", false, false,
 			[]extraMeta{{config: otherProgram[:]}, {kind: externalPDA + 5, config: keySeed(5)}},
 			[]*solana.AccountMeta{solana.Meta(otherProgram), solana.Meta(pda(otherProgram, otherProgram[:]))}},
-		{"owner of the source", true,
+		{"owner of the source", true, true,
 			[]extraMeta{{kind: hookPDA, config: accountSeed(0, 32, 32)}},
 			[]*solana.AccountMeta{solana.Meta(pda(hook, owner[:]))}},
+		{"owner of a source that does not exist", true, false,
+			[]extraMeta{{kind: hookPDA, config: accountSeed(0, 32, 32)}},
+			[]*solana.AccountMeta{solana.Meta(pda(hook, owner[:]))}},
+		{"owner of a vault that does not exist", true, false,
+			[]extraMeta{{kind: hookPDA, config: accountSeed(2, 32, 32)}},
+			[]*solana.AccountMeta{solana.Meta(pda(hook, dbc.PoolAuthority[:]))}},
 		// The swap creates the account that receives the tokens.
-		{"owner of a destination that does not exist", false,
+		{"owner of a destination that does not exist", false, false,
 			[]extraMeta{{kind: hookPDA, config: accountSeed(2, 32, 32)}},
 			[]*solana.AccountMeta{solana.Meta(pda(hook, owner[:]))}},
-		{"address in an account", true,
+		{"address in an account", true, true,
 			[]extraMeta{{kind: addressInData, config: []byte{2, 0, 32}}},
 			[]*solana.AccountMeta{solana.Meta(owner)}},
 		// An account keeps the rights that it has in the transfer.
-		{"mint as writable and signer", false,
+		{"mint as writable and signer", false, false,
 			[]extraMeta{{config: mint[:], signer: 1, writable: 1}},
 			[]*solana.AccountMeta{solana.Meta(mint)}},
 	}
@@ -112,7 +120,7 @@ func TestTransferHookAccounts(t *testing.T) {
 			fake := &fakeRPC{}
 			fake.set(mint, solana.Token2022ProgramID, hookMint(hook))
 			fake.set(list, hook, encodeExtraMetas(test.metas))
-			if test.sell {
+			if test.exists {
 				fake.set(wallet, solana.Token2022ProgramID, slices.Concat(mint[:], owner[:], make([]byte, 101)))
 			}
 			got, err := hookSwapAccounts(t, fake, test.sell)

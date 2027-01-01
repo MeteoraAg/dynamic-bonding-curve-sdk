@@ -103,3 +103,32 @@ func TestQuotesMatchTypeScript(t *testing.T) {
 		})
 	}
 }
+
+// The pool sells more than half the tokens that fit in a u64, for a fee of half.
+// The protocol gets a fifth of the fee, and the referral a fifth of that.
+func TestQuoteSwapLargeFee(t *testing.T) {
+	start, end := bin.Uint128{Lo: 1 << 54}, bin.Uint128{Lo: 1 << 55}
+	config := dynamicbondingcurve.PoolConfigState{
+		CollectFeeMode:          uint8(dbc.CollectFeeModeOutputToken),
+		MigrationQuoteThreshold: 3 << 43,
+		MigrationSqrtPrice:      end,
+		SqrtStartPrice:          start,
+	}
+	config.PoolFees.BaseFee.CliffFeeNumerator = 500_000_000
+	config.Curve[0] = dynamicbondingcurve.LiquidityDistributionConfig{SqrtPrice: end, Liquidity: bin.Uint128{Hi: 3 << 53}}
+	quote, err := dbc.QuoteSwap(dbc.QuoteSwapParams{
+		Config:      config,
+		Pool:        dynamicbondingcurve.PoolState{SqrtPrice: start},
+		Mode:        dbc.SwapModePartialFill,
+		Amount:      3 << 43,
+		HasReferral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := quote.Result
+	fee := got.TradingFee + got.ProtocolFee + got.ReferralFee
+	if fee < 1<<62 || got.ProtocolFee+got.ReferralFee != fee/5 || got.ReferralFee != fee/5/5 {
+		t.Errorf("fee of %d is split into %d, %d and %d", fee, got.TradingFee, got.ProtocolFee, got.ReferralFee)
+	}
+}

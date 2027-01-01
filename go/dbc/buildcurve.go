@@ -332,6 +332,9 @@ func (s CurveSettings) parameters() (dynamicbondingcurve.ConfigParameters, error
 // singleRange returns a curve that sells its tokens for threshold, and migrates
 // at the price of supplyOnMigration.
 func (b curveBuilder) singleRange(supplyOnMigration *big.Rat, threshold uint64) (dynamicbondingcurve.ConfigParameters, error) {
+	if threshold == 0 {
+		return dynamicbondingcurve.ConfigParameters{}, fmt.Errorf("%w: the migration quote threshold is 0", ErrInvalidParameter)
+	}
 	price := new(big.Rat).SetInt(bigU64(threshold))
 	end := sqrtQ64(price.Mul(price, b.depositedShare).Quo(price, supplyOnMigration))
 	return b.fit(func(supply uint64) (curve, uint64, error) {

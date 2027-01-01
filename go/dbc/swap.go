@@ -101,6 +101,7 @@ func (p SwapParams) hookTransfers(accounts swapAccounts) []hookTransfer {
 			source:      accounts.input.address,
 			destination: vault,
 			authority:   p.Owner,
+			receiver:    PoolAuthority,
 		}}
 	}
 	transfers := []hookTransfer{{
