@@ -2,6 +2,16 @@
 
 All notable changes to the Dynamic Bonding Curve SDK will be documented in this file.
 
+## go [0.1.0] - [PR #148](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/pull/148)
+
+### Added
+
+- Added a Go SDK for DBC release 0.2.2, `github.com/MeteoraAg/dynamic-bonding-curve-sdk/go`. It is built on `solana-go` and released with tags of the form `go/v0.1.0`.
+- Added the `dynamicbondingcurve` package with the program's accounts, events, errors and instructions, generated from the same IDL as the TypeScript SDK. It leaves out the operator and admin instructions.
+- Added the `dbc` package with a client that reads accounts and builds the instructions to create configs and pools, buy in the launch transaction, swap, claim fees, withdraw surplus and migration fees, and migrate to DAMM v2. It covers Token-2022 tokens with a transfer fee or a transfer hook.
+- Added quotes for the three modes of a swap and the six curve builders, which match the TypeScript SDK and the program.
+- Added helpers for prices, slippage, base and dynamic fees, vesting, curve progress, trading fees, surplus, and how the supply and the migrated amounts are divided.
+
 ## commons [0.1.0] - [PR #145](https://github.com/MeteoraAg/dynamic-bonding-curve-sdk/pull/145)
 
 ### Added
