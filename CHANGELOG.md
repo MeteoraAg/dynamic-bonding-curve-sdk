@@ -22,6 +22,12 @@ All notable changes to the Dynamic Bonding Curve SDK will be documented in this 
 - Added Token-2022 transfer fee helpers and `get_extra_account_metas_for_transfer_hook()` for transfer hook pools.
 - Added PDA helpers, program constants and `PoolError`.
 
+## [Unreleased]
+
+### Deprecated
+
+- `createDammV1MigrationMetadata`, `migrateToDammV1` and `lockDammV1LpToken`. DAMM v1 creates no pools and locks no LP tokens from release 0.6.0, so a pool can only migrate to DAMM v2.
+
 ## [3.0.2] - 2026-12-29
 
 ### Changed

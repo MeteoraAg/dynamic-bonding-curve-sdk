@@ -169,7 +169,7 @@ export enum DammV2BaseFeeMode {
 }
 
 export enum MigrationOption {
-    /** @deprecated New configs and pools cannot use DAMM v1 migration. Existing pools can still migrate. */
+    /** @deprecated New configs and pools cannot use DAMM v1 migration, and existing pools can no longer migrate from DAMM v1 release 0.6.0. */
     MET_DAMM = 0,
     MET_DAMM_V2 = 1,
 }
